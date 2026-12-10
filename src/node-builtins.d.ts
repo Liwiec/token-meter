@@ -27,17 +27,25 @@ declare module 'node:fs' {
     readonly ino: number
     readonly size: number
     readonly mtimeMs: number
+    isFile(): boolean
   }
   export interface Dirent {
     readonly name: string
     isDirectory(): boolean
     isFile(): boolean
   }
+  export interface ReadStream {
+    pipe<T>(dest: T): T
+    on(event: string, listener: (...args: unknown[]) => void): this
+    destroy(err?: Error): this
+  }
   export function existsSync(path: string): boolean
   export function statSync(path: string): Stats
+  export function fstatSync(fd: number): Stats
   export function readdirSync(path: string, options: { withFileTypes: true }): Dirent[]
   export function readFileSync(path: string, encoding: 'utf8'): string
-  export function writeFileSync(path: string, content: string, encoding?: 'utf8'): void
+  export function readFileSync(path: string): Buffer
+  export function writeFileSync(path: string, content: string | Uint8Array, encoding?: 'utf8'): void
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void
   export function mkdtempSync(prefix: string): string
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
@@ -50,6 +58,7 @@ declare module 'node:fs' {
     position: number | null
   ): number
   export function closeSync(fd: number): void
+  export function createReadStream(path: string, options?: { highWaterMark?: number }): ReadStream
   export const realpathSync: ((path: string) => string) & {
     native(path: string): string
   }
@@ -58,6 +67,7 @@ declare module 'node:fs' {
   const fsDefault: {
     existsSync: typeof existsSync
     statSync: typeof statSync
+    fstatSync: typeof fstatSync
     readdirSync: typeof readdirSync
     readFileSync: typeof readFileSync
     writeFileSync: typeof writeFileSync
@@ -67,10 +77,27 @@ declare module 'node:fs' {
     openSync: typeof openSync
     readSync: typeof readSync
     closeSync: typeof closeSync
+    createReadStream: typeof createReadStream
     realpathSync: typeof realpathSync
     appendFileSync: typeof appendFileSync
   }
   export default fsDefault
+}
+
+declare module 'node:zlib' {
+  export interface ZstdTransform {
+    on(event: string, listener: (...args: unknown[]) => void): this
+    destroy(err?: Error): this
+  }
+  export function zstdDecompressSync(buffer: Uint8Array): Buffer
+  export function zstdCompressSync(buffer: Uint8Array | string): Buffer
+  export function createZstdDecompress(): ZstdTransform
+  const zlibDefault: {
+    zstdDecompressSync?: typeof zstdDecompressSync
+    zstdCompressSync?: typeof zstdCompressSync
+    createZstdDecompress?: typeof createZstdDecompress
+  }
+  export default zlibDefault
 }
 
 declare module 'node:os' {

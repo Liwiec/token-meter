@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { normalizeReasoningLevel } from './journal'
 import type {
   AgentKind,
@@ -157,6 +158,180 @@ export function createEmptySessionState(
 
 const STREAM_WINDOW_BYTES = 2 * 1024 * 1024 // 2 MiB read window
 const MAX_SINGLE_LINE_BYTES = 16 * 1024 * 1024 // Skip pathological >16 MiB base64 lines without OOM
+const MAX_SYNC_ZSTD_BYTES = 16 * 1024 * 1024 // Sync zstd decompression cap; larger files stream asynchronously
+const ZSTD_LINE_BATCH_SIZE = 256
+
+function pushLinesFromChunkBuffer(
+  chunk: Buffer,
+  carry: { chunks: Buffer[]; bytes: number; dropping: boolean },
+  outLines: string[]
+): void {
+  let sliceStart = 0
+  for (let i = 0; i < chunk.length; i++) {
+    if (chunk[i] === 0x0a) {
+      if (!carry.dropping) {
+        const tail = chunk.subarray(sliceStart, i)
+        const fullLine =
+          carry.chunks.length === 0
+            ? tail.toString('utf8')
+            : Buffer.concat([...carry.chunks, tail], carry.bytes + tail.length).toString('utf8')
+        const trimmed = fullLine.trim()
+        if (trimmed) outLines.push(trimmed)
+      }
+      carry.chunks = []
+      carry.bytes = 0
+      carry.dropping = false
+      sliceStart = i + 1
+    }
+  }
+  if (sliceStart < chunk.length && !carry.dropping) {
+    const rem = chunk.subarray(sliceStart)
+    if (carry.bytes + rem.length > MAX_SINGLE_LINE_BYTES) {
+      carry.chunks = []
+      carry.bytes = 0
+      carry.dropping = true
+    } else {
+      carry.chunks.push(Buffer.from(rem))
+      carry.bytes += rem.length
+    }
+  }
+}
+
+function flushRemainingCarryLine(
+  carry: { chunks: Buffer[]; bytes: number; dropping: boolean },
+  outLines: string[]
+): void {
+  if (!carry.dropping && carry.chunks.length > 0) {
+    const fullLine = Buffer.concat(carry.chunks, carry.bytes).toString('utf8').trim()
+    if (fullLine) outLines.push(fullLine)
+  }
+  carry.chunks = []
+  carry.bytes = 0
+  carry.dropping = false
+}
+
+/**
+ * Synchronously reads and decompresses a `.jsonl.zst` transcript up to `MAX_SYNC_ZSTD_BYTES`
+ * compressed bytes. Larger archives should use `streamZstdJsonlFile`.
+ */
+export function readCompleteZstdJsonlFile(filePath: string): {
+  lines: string[]
+  fileSize: number
+  mtimeMs: number
+  skippedLarge: boolean
+} {
+  const stat = fs.statSync(filePath)
+  const fileSize = stat.size
+  const mtimeMs = stat.mtimeMs
+  if (!stat.isFile() || fileSize <= 0) {
+    return { lines: [], fileSize: 0, mtimeMs, skippedLarge: false }
+  }
+  if (fileSize > MAX_SYNC_ZSTD_BYTES || typeof zlib.zstdDecompressSync !== 'function') {
+    return { lines: [], fileSize, mtimeMs, skippedLarge: fileSize > MAX_SYNC_ZSTD_BYTES }
+  }
+  const compressed = fs.readFileSync(filePath)
+  const decompressed = zlib.zstdDecompressSync(compressed)
+  const lines: string[] = []
+  const carry = { chunks: [] as Buffer[], bytes: 0, dropping: false }
+  pushLinesFromChunkBuffer(decompressed, carry, lines)
+  flushRemainingCarryLine(carry, lines)
+  return { lines, fileSize, mtimeMs, skippedLarge: false }
+}
+
+/**
+ * Streams a `.jsonl.zst` transcript through `zlib.createZstdDecompress()` in bounded chunks so
+ * multi-hundred-MB compressed archives never spike V8 heap or block the event loop.
+ */
+export async function streamZstdJsonlFile(
+  filePath: string,
+  onBatch: (lines: string[]) => void,
+  shouldStop?: () => boolean
+): Promise<{ fileSize: number; mtimeMs: number; lineCount: number; aborted: boolean } | null> {
+  if (typeof zlib.createZstdDecompress !== 'function') {
+    const sync = readCompleteZstdJsonlFile(filePath)
+    if (sync.lines.length > 0) onBatch(sync.lines)
+    return { fileSize: sync.fileSize, mtimeMs: sync.mtimeMs, lineCount: sync.lines.length, aborted: false }
+  }
+  let stat: fs.Stats
+  try {
+    stat = fs.statSync(filePath)
+  } catch {
+    return null
+  }
+  if (!stat.isFile() || stat.size <= 0) {
+    return { fileSize: 0, mtimeMs: stat.mtimeMs, lineCount: 0, aborted: false }
+  }
+  const fileSize = stat.size
+  const mtimeMs = stat.mtimeMs
+
+  return new Promise((resolve) => {
+    const carry = { chunks: [] as Buffer[], bytes: 0, dropping: false }
+    let pending: string[] = []
+    let lineCount = 0
+    let settled = false
+    let aborted = false
+
+    const src = fs.createReadStream(filePath, { highWaterMark: 256 * 1024 })
+    const zstd = zlib.createZstdDecompress()
+
+    const finish = (ok: boolean): void => {
+      if (settled) return
+      settled = true
+      if (!ok) {
+        resolve(null)
+        return
+      }
+      resolve({ fileSize, mtimeMs, lineCount, aborted })
+    }
+
+    const cancel = (): void => {
+      aborted = true
+      try { src.destroy() } catch { /* ignore */ }
+      try { zstd.destroy() } catch { /* ignore */ }
+      finish(true)
+    }
+
+    src.on('error', () => {
+      if (!aborted) finish(false)
+    })
+    zstd.on('error', () => {
+      if (!aborted) finish(false)
+    })
+
+    zstd.on('data', (rawChunk: unknown) => {
+      if (settled) return
+      if (shouldStop?.()) {
+        cancel()
+        return
+      }
+      const chunk = rawChunk as Buffer
+      pushLinesFromChunkBuffer(chunk, carry, pending)
+      if (pending.length >= ZSTD_LINE_BATCH_SIZE) {
+        lineCount += pending.length
+        const batch = pending
+        pending = []
+        onBatch(batch)
+      }
+    })
+
+    zstd.on('end', () => {
+      if (settled) return
+      if (shouldStop?.()) {
+        cancel()
+        return
+      }
+      flushRemainingCarryLine(carry, pending)
+      if (pending.length > 0) {
+        lineCount += pending.length
+        onBatch(pending)
+        pending = []
+      }
+      finish(true)
+    })
+
+    src.pipe(zstd)
+  })
+}
 
 /**
  * Reads newly appended complete UTF-8 lines starting at `fromOffset` up to the last `\n` byte
@@ -1559,4 +1734,171 @@ export function parseGeminiSessionJson(
   }
 
   return state
+}
+
+function normalizeImportedAgentKind(raw: unknown): AgentKind | null {
+  if (typeof raw !== 'string') return null
+  switch (raw.trim().toLowerCase()) {
+    case 'claude':
+    case 'anthropic':
+    case 'claude-code':
+      return 'claude'
+    case 'codex':
+    case 'openai':
+    case 'openai-codex':
+      return 'codex'
+    case 'antigravity':
+    case 'agy':
+      return 'antigravity'
+    case 'gemini':
+    case 'google':
+    case 'gemini-cli':
+      return 'gemini'
+    default:
+      return null
+  }
+}
+
+function inferAgentKindFromModelName(model: unknown): AgentKind | null {
+  if (typeof model !== 'string') return null
+  const m = model.trim().toLowerCase()
+  if (!m) return null
+  if (m.includes('claude')) return 'claude'
+  if (m.includes('gemini')) return 'gemini'
+  if (/^(?:gpt|o[1-9]|codex|chatgpt)/.test(m)) return 'codex'
+  return null
+}
+
+/**
+ * Peeks the first non-empty JSON line (or falls back to filename) of a ledger file under
+ * `~/.orca/token-pulse-imports/*.jsonl` to classify its target `AgentKind`.
+ */
+export function readImportLedgerAgentHint(filePath: string): AgentKind | null {
+  let fd: number | null = null
+  try {
+    fd = fs.openSync(filePath, 'r')
+    const buf = Buffer.allocUnsafe(4096)
+    const n = fs.readSync(fd, buf, 0, buf.length, 0)
+    if (n > 0) {
+      const text = buf.subarray(0, n).toString('utf8')
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim()
+        if (!line) continue
+        try {
+          const obj = JSON.parse(line) as Record<string, unknown>
+          const fromField = normalizeImportedAgentKind(obj.agent)
+          if (fromField) return fromField
+          const fromModel = inferAgentKindFromModelName(obj.model)
+          if (fromModel) return fromModel
+        } catch {
+          // Incomplete first line > 4 KiB or non-JSON; fall through to filename hint
+        }
+        break
+      }
+    }
+  } catch {
+    // Ignore unreadable file
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // Ignore close error
+      }
+    }
+  }
+  const base = path.basename(filePath, '.jsonl').toLowerCase()
+  if (base.includes('claude')) return 'claude'
+  if (base.includes('codex') || base.includes('openai')) return 'codex'
+  if (base.includes('antigravity') || base.includes('agy')) return 'antigravity'
+  if (base.includes('gemini')) return 'gemini'
+  return null
+}
+
+/**
+ * Parses lines from an external backfill ledger (`~/.orca/token-pulse-imports/*.jsonl`).
+ * Each line records one historical turn or bucketed summary with explicit tokens and optional USD cost.
+ */
+export function applyImportedUsageLines(state: SessionTranscriptState, lines: string[]): void {
+  for (const line of lines) {
+    let obj: Record<string, unknown>
+    try {
+      obj = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) continue
+
+    const tsMs = parseIsoMs(obj.timestamp ?? obj.ts)
+    if (!tsMs) continue
+    touchTimestamps(state, tsMs)
+
+    const sid = cleanNonEmptyString(obj.sessionId)
+    if (sid) state.sessionId = sid
+    const title = cleanNonEmptyString(obj.title)
+    if (title && !state.titleHint) state.titleHint = title
+    const cwd = cleanNonEmptyString(obj.cwd)
+    if (cwd && !state.cwd) state.cwd = cwd
+
+    const sourceLabel = cleanProvenanceToken(obj.source) ?? 'Relay Import'
+    const prov = ensureProvenanceSignals(state)
+    if (!prov.originator) prov.originator = sourceLabel
+    if (!prov.entrypoint) prov.entrypoint = sourceLabel
+    if (!prov.source) prov.source = 'relay-import'
+
+    const model = cleanNonEmptyString(obj.model)
+    if (model) state.latestModel = model
+    recordReasoningLevel(state, obj.reasoningEffort ?? obj.reasoning_effort)
+
+    const input = Math.max(0, Math.round(Number(obj.input) || 0))
+    const output = Math.max(0, Math.round(Number(obj.output) || 0))
+    const reasoning = Math.max(0, Math.round(Number(obj.reasoning) || 0))
+    const cacheRead = Math.max(0, Math.round(Number(obj.cacheRead) || 0))
+    const cacheWrite = Math.max(0, Math.round(Number(obj.cacheWrite) || 0))
+    const computedTotal = input + output + reasoning + cacheRead + cacheWrite
+    const rawTotal = Math.max(0, Math.round(Number(obj.total) || 0))
+    const total = rawTotal > 0 ? rawTotal : computedTotal
+    const rawCost = Number(obj.costUsd ?? obj.explicitCostUsd)
+    const explicitCostUsd = Number.isFinite(rawCost) && rawCost >= 0 ? rawCost : null
+    if (total <= 0 && (!explicitCostUsd || explicitCostUsd <= 0)) continue
+
+    let durationSec: number | null = null
+    let tps: number | null = null
+    const rawDur = Number(obj.durationSec)
+    if (Number.isFinite(rawDur) && rawDur >= 0.2 && rawDur <= 600) {
+      const gen = output + reasoning
+      if (gen > 0) {
+        const candTps = gen / rawDur
+        if (Number.isFinite(candTps) && candTps > 0 && candTps <= MAX_REALISTIC_TPS) {
+          durationSec = rawDur
+          tps = candTps
+        }
+      }
+    }
+
+    const rawTurnCount = Number(obj.turnCount ?? obj.n)
+    const turnCount =
+      Number.isFinite(rawTurnCount) && rawTurnCount > 1 ? Math.round(rawTurnCount) : undefined
+
+    const turnKey =
+      cleanNonEmptyString(obj.turnKey) ??
+      `import:${tsMs}:${model || 'unknown'}:${state.turnsByKey.size}`
+
+    state.turnsByKey.set(turnKey, {
+      turnKey,
+      timestampMs: tsMs,
+      input,
+      output,
+      reasoning,
+      cacheRead,
+      cacheWrite,
+      total,
+      durationSec,
+      tps,
+      model: model || state.latestModel,
+      explicitCostUsd,
+      ...(turnCount ? { turnCount } : {})
+    })
+    state.lastEventState = 'done'
+  }
 }

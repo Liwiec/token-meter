@@ -336,6 +336,14 @@ export function resolveSessionProvenance(params: {
   const hasDirectOrcaSignal = isOrcaObserved || Boolean(signals?.orcaMarker)
   const parentIsExternalGui = isExplicitExternalGuiProvenance(parentProvenance)
 
+  if (signals?.source?.trim().toLowerCase() === 'relay-import') {
+    return {
+      bucket: 'external',
+      client: 'external-other',
+      label: sanitizeClientLabel(signals.originator) || 'External'
+    }
+  }
+
   if (state.agent === 'codex') {
     const orig = signals?.originator?.trim() || ''
     const origLower = orig.toLowerCase()

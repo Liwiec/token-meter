@@ -12,11 +12,15 @@ import {
   applyAntigravityLines,
   applyClaudeLines,
   applyCodexLines,
+  applyImportedUsageLines,
   cleanProvenanceToken,
   cleanSubagentLabel,
   createEmptySessionState,
   parseGeminiSessionJson,
   readCompleteJsonlChunk,
+  readCompleteZstdJsonlFile,
+  readImportLedgerAgentHint,
+  streamZstdJsonlFile,
   type SessionProvenanceSignals,
   type SessionTranscriptState,
   type SpawnedSubagentMeta,
@@ -37,6 +41,7 @@ export interface DiscoveredFile {
   sessionIdHint: string
   mtimeMs: number
   sizeBytes: number
+  isImportLedger?: boolean
 }
 
 export const HISTORICAL_CACHE_STORAGE_KEY = 'historicalSessions.v7'
@@ -294,6 +299,7 @@ function hydrateProvenanceSignals(
 function hasExplicitExternalOriginSignal(st: SessionTranscriptState): boolean {
   const sig = st.provenanceSignals
   if (!sig) return false
+  if (sig.source === 'relay-import') return true
   if (st.agent === 'antigravity' && sig.sourceDirKind === 'agy-ide') return true
   if (st.agent === 'codex') {
     const orig = (sig.originator || '').trim().toLowerCase()
@@ -788,6 +794,30 @@ function applyClaudeSubagentFileHints(
   return prevRole !== state.subagentRole || prevName !== state.subagentName
 }
 
+function applyParsedTranscriptLines(
+  disc: DiscoveredFile,
+  state: SessionTranscriptState,
+  lines: string[]
+): void {
+  if (lines.length === 0) return
+  if (disc.isImportLedger) {
+    applyImportedUsageLines(state, lines)
+    return
+  }
+  switch (disc.agent) {
+    case 'claude':
+      applyClaudeLines(state, lines)
+      break
+    case 'codex':
+      applyCodexLines(state, lines)
+      break
+    case 'antigravity':
+    case 'gemini':
+      applyAntigravityLines(state, lines)
+      break
+  }
+}
+
 function ingestJsonlTranscript(
   statesByFile: Map<string, SessionTranscriptState>,
   disc: DiscoveredFile,
@@ -821,8 +851,9 @@ function ingestJsonlTranscript(
       st.provenanceSignals.sourceDirKind = dirKind
     }
     if (
-      prevOrcaObserved ||
-      provenanceContext?.observedOrcaKeys.has(`${st.agent}:${st.sessionId}`)
+      !disc.isImportLedger &&
+      (prevOrcaObserved ||
+        provenanceContext?.observedOrcaKeys.has(`${st.agent}:${st.sessionId}`))
     ) {
       st.orcaObserved = true
     }
@@ -835,6 +866,28 @@ function ingestJsonlTranscript(
     applyDirAndObservation(fresh)
     statesByFile.set(disc.filePath, fresh)
     return fresh
+  }
+
+  if (disc.filePath.endsWith('.zst')) {
+    try {
+      const zst = readCompleteZstdJsonlFile(disc.filePath)
+      if (zst.skippedLarge) {
+        return null
+      }
+      const state = resetState()
+      state.lastMtimeMs = zst.mtimeMs
+      applyParsedTranscriptLines(disc, state, zst.lines)
+      state.offsetBytes = zst.fileSize
+      state.lastSizeBytes = zst.fileSize
+      disc.sizeBytes = zst.fileSize
+      disc.mtimeMs = zst.mtimeMs
+      if (state.updatedAtMs === 0) state.updatedAtMs = zst.mtimeMs
+      if (state.createdAtMs === 0) state.createdAtMs = zst.mtimeMs
+      applyDirAndObservation(state)
+      return { state, chunkMtimeMs: zst.mtimeMs, hasMore: false, changed: true }
+    } catch {
+      return null
+    }
   }
 
   let state = existing
@@ -856,20 +909,7 @@ function ingestJsonlTranscript(
       state = resetState()
     }
     state.lastMtimeMs = chunk.mtimeMs
-    if (chunk.lines.length > 0) {
-      switch (disc.agent) {
-        case 'claude':
-          applyClaudeLines(state, chunk.lines)
-          break
-        case 'codex':
-          applyCodexLines(state, chunk.lines)
-          break
-        case 'antigravity':
-        case 'gemini':
-          applyAntigravityLines(state, chunk.lines)
-          break
-      }
-    }
+    applyParsedTranscriptLines(disc, state, chunk.lines)
     state.offsetBytes = chunk.nextOffset
     state.lastSizeBytes = chunk.fileSize
     disc.sizeBytes = chunk.fileSize
@@ -892,8 +932,72 @@ function ingestJsonlTranscript(
   }
 }
 
+async function ingestZstdJsonlTranscriptAsync(
+  statesByFile: Map<string, SessionTranscriptState>,
+  disc: DiscoveredFile,
+  existing: SessionTranscriptState | undefined,
+  subagentMetaByFile?: Map<string, SubagentMetaStamp | null>,
+  provenanceContext?: {
+    homeDir: string
+    orcaAppDirs: readonly string[]
+    observedOrcaKeys: ReadonlySet<string>
+  },
+  shouldStop?: () => boolean
+): Promise<{ state: SessionTranscriptState; chunkMtimeMs: number; hasMore: boolean; changed: boolean } | null> {
+  const liveStat = safeStat(disc.filePath)
+  if (!liveStat || !liveStat.isFile()) return null
+
+  const prevOrcaObserved = Boolean(existing?.orcaObserved)
+  const fresh = createEmptySessionState(disc.sessionIdHint, disc.agent, disc.filePath)
+  subagentMetaByFile?.delete(disc.filePath)
+  applyClaudeSubagentFileHints(fresh, subagentMetaByFile)
+
+  const applyDirAndObservation = (st: SessionTranscriptState): void => {
+    const dirKind = inferSourceDirKind(
+      st.agent,
+      st.filePath,
+      provenanceContext?.homeDir,
+      provenanceContext?.orcaAppDirs
+    )
+    if (!st.provenanceSignals) {
+      st.provenanceSignals = { sourceDirKind: dirKind }
+    } else if (!st.provenanceSignals.sourceDirKind) {
+      st.provenanceSignals.sourceDirKind = dirKind
+    }
+    if (
+      !disc.isImportLedger &&
+      (prevOrcaObserved ||
+        provenanceContext?.observedOrcaKeys.has(`${st.agent}:${st.sessionId}`))
+    ) {
+      st.orcaObserved = true
+    }
+  }
+
+  applyDirAndObservation(fresh)
+
+  const result = await streamZstdJsonlFile(
+    disc.filePath,
+    (lines) => {
+      applyParsedTranscriptLines(disc, fresh, lines)
+    },
+    shouldStop
+  )
+  if (!result || result.aborted) return null
+
+  fresh.lastMtimeMs = result.mtimeMs
+  fresh.offsetBytes = result.fileSize
+  fresh.lastSizeBytes = result.fileSize
+  disc.sizeBytes = result.fileSize
+  disc.mtimeMs = result.mtimeMs
+  if (fresh.updatedAtMs === 0) fresh.updatedAtMs = result.mtimeMs
+  if (fresh.createdAtMs === 0) fresh.createdAtMs = result.mtimeMs
+  applyDirAndObservation(fresh)
+  statesByFile.set(disc.filePath, fresh)
+  return { state: fresh, chunkMtimeMs: result.mtimeMs, hasMore: false, changed: true }
+}
+
 function extractCodexUuidFromFilename(filePath: string): string {
-  const base = path.basename(filePath, '.jsonl')
+  const base = path.basename(filePath).replace(/\.jsonl(?:\.zst)?$/i, '')
   const uuidMatch = base.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)
   return uuidMatch ? uuidMatch[1] : base
 }
@@ -2046,6 +2150,26 @@ export class TranscriptScanner {
         if (disc.agent === 'gemini' && disc.filePath.endsWith('.json')) {
           this.ingestGeminiJsonFile(disc, todayStartMs)
           newlyIngestedSinceProgress++
+        } else if (disc.filePath.endsWith('.zst')) {
+          const ingested = await ingestZstdJsonlTranscriptAsync(
+            this.statesByFile,
+            disc,
+            existing,
+            this.subagentMetaByFile,
+            this.getProvenanceContext(),
+            isStopped
+          )
+          if (ingested) {
+            this.recordArchivedOutcome(
+              disc.filePath,
+              ingested.state,
+              ingested.chunkMtimeMs,
+              todayStartMs,
+              ingested.hasMore,
+              ingested.changed
+            )
+            if (ingested.changed) newlyIngestedSinceProgress++
+          }
         } else {
           while (true) {
             if (isStopped()) return this.getSessions()
@@ -2105,22 +2229,31 @@ export class TranscriptScanner {
     agBrainDirs: string[]
     geminiRoot: string
     geminiTmp: string
+    importDirs: string[]
   } {
     const rawClaudeHomes = this.disabledAgents.has('claude')
       ? []
       : [path.join(this.homeDir, '.claude'), ...(this.journalIndex.accountHomes.get('claude') ?? [])]
 
     const codexOn = !this.disabledAgents.has('codex')
-    const rawCodexSessionDirs: string[] = codexOn ? [path.join(this.homeDir, '.codex', 'sessions')] : []
+    const rawCodexSessionDirs: string[] = codexOn
+      ? [
+          path.join(this.homeDir, '.codex', 'sessions'),
+          path.join(this.homeDir, '.codex', 'archived_sessions')
+        ]
+      : []
     for (const h of codexOn ? (this.journalIndex.accountHomes.get('codex') ?? []) : []) {
       rawCodexSessionDirs.push(path.join(h, 'sessions'))
+      rawCodexSessionDirs.push(path.join(h, 'archived_sessions'))
     }
     for (const orcaDir of codexOn ? this.orcaAppDirs : []) {
       rawCodexSessionDirs.push(path.join(orcaDir, 'codex-runtime-home', 'home', 'sessions'))
+      rawCodexSessionDirs.push(path.join(orcaDir, 'codex-runtime-home', 'home', 'archived_sessions'))
       const accsDir = path.join(orcaDir, 'codex-accounts')
       for (const ent of safeReaddir(accsDir)) {
         if (ent.isDirectory()) {
           rawCodexSessionDirs.push(path.join(accsDir, ent.name, 'sessions'))
+          rawCodexSessionDirs.push(path.join(accsDir, ent.name, 'archived_sessions'))
         }
       }
     }
@@ -2161,12 +2294,18 @@ export class TranscriptScanner {
     }
 
     const geminiRoot = path.join(this.homeDir, '.gemini')
+    const envImportDir = process.env.TOKEN_PULSE_IMPORTS_DIR?.trim()
+    const rawImportDirs = envImportDir
+      ? [envImportDir]
+      : [path.join(this.homeDir, '.orca', 'token-pulse-imports')]
+
     return {
       claudeHomes: uniqueExistingDirs(rawClaudeHomes),
       codexSessionDirs: uniqueExistingDirs(rawCodexSessionDirs),
       agBrainDirs: uniqueExistingDirs(rawAgBrainDirs),
       geminiRoot,
-      geminiTmp: path.join(geminiRoot, 'tmp')
+      geminiTmp: path.join(geminiRoot, 'tmp'),
+      importDirs: uniqueExistingDirs(rawImportDirs)
     }
   }
 
@@ -2183,14 +2322,22 @@ export class TranscriptScanner {
       sessionIdHint: string,
       mtimeMs: number,
       sizeBytes: number,
-      stat: Stats
+      stat: Stats,
+      isImportLedger = false
     ) => {
       if (this.disabledAgents.has(agent)) return
       const dedupeKey = canonicalInodeOrRealpath(filePath, stat)
       if (!dedupeKey || seenInodes.has(dedupeKey)) return
       seenInodes.add(dedupeKey)
       const canonicalPath = resolveCanonicalPathCached(filePath, dirRealpathCache)
-      discovered.push({ agent, filePath: canonicalPath, sessionIdHint, mtimeMs, sizeBytes })
+      discovered.push({
+        agent,
+        filePath: canonicalPath,
+        sessionIdHint,
+        mtimeMs,
+        sizeBytes,
+        ...(isImportLedger ? { isImportLedger: true } : {})
+      })
     }
 
     const roots = this.collectDiscoveryRoots()
@@ -2214,13 +2361,13 @@ export class TranscriptScanner {
       }
     }
 
-    // 2. Codex (`~/.codex/sessions`, Orca `codex-runtime-home/home/sessions`, `codex-accounts/*/sessions`, custom CODEX_HOME)
+    // 2. Codex (`~/.codex/{sessions,archived_sessions}`, Orca `codex-runtime-home/home/{sessions,archived_sessions}`, `codex-accounts/*/{sessions,archived_sessions}`, custom CODEX_HOME)
     for (const sdir of roots.codexSessionDirs) {
       const found: Array<{ filePath: string; mtimeMs: number; sizeBytes: number; stat: Stats }> = []
       walkMatchingFiles(
         sdir,
         5,
-        (_fp, ent) => ent.name.endsWith('.jsonl'),
+        (_fp, ent) => ent.name.endsWith('.jsonl') || ent.name.endsWith('.jsonl.zst'),
         skipCommon,
         cutoffMs,
         found
@@ -2281,6 +2428,32 @@ export class TranscriptScanner {
       }
     }
 
+    // 5. External backfill ledgers (`~/.orca/token-pulse-imports/*.jsonl`)
+    for (const idir of roots.importDirs) {
+      const found: Array<{ filePath: string; mtimeMs: number; sizeBytes: number; stat: Stats }> = []
+      walkMatchingFiles(
+        idir,
+        3,
+        (_fp, ent) => ent.name.endsWith('.jsonl'),
+        skipCommon,
+        cutoffMs,
+        found
+      )
+      for (const f of found) {
+        const agent = readImportLedgerAgentHint(f.filePath)
+        if (!agent) continue
+        pushUnique(
+          agent,
+          f.filePath,
+          `import:${path.basename(f.filePath, '.jsonl')}`,
+          f.mtimeMs,
+          f.sizeBytes,
+          f.stat,
+          true
+        )
+      }
+    }
+
     return discovered
   }
 
@@ -2299,14 +2472,22 @@ export class TranscriptScanner {
       sessionIdHint: string,
       mtimeMs: number,
       sizeBytes: number,
-      stat: Stats
+      stat: Stats,
+      isImportLedger = false
     ) => {
       if (this.disabledAgents.has(agent)) return
       const dedupeKey = canonicalInodeOrRealpath(filePath, stat)
       if (!dedupeKey || seenInodes.has(dedupeKey)) return
       seenInodes.add(dedupeKey)
       const canonicalPath = resolveCanonicalPathCached(filePath, dirRealpathCache)
-      discovered.push({ agent, filePath: canonicalPath, sessionIdHint, mtimeMs, sizeBytes })
+      discovered.push({
+        agent,
+        filePath: canonicalPath,
+        sessionIdHint,
+        mtimeMs,
+        sizeBytes,
+        ...(isImportLedger ? { isImportLedger: true } : {})
+      })
     }
 
     const roots = this.collectDiscoveryRoots()
@@ -2339,7 +2520,7 @@ export class TranscriptScanner {
       const ok = await walkMatchingFilesAsync(
         sdir,
         5,
-        (_fp, ent) => ent.name.endsWith('.jsonl'),
+        (_fp, ent) => ent.name.endsWith('.jsonl') || ent.name.endsWith('.jsonl.zst'),
         skipCommon,
         cutoffMs,
         found,
@@ -2407,6 +2588,34 @@ export class TranscriptScanner {
           f.mtimeMs,
           f.sizeBytes,
           f.stat
+        )
+      }
+    }
+
+    // 5. External backfill ledgers (`~/.orca/token-pulse-imports/*.jsonl`)
+    for (const idir of roots.importDirs) {
+      const found: Array<{ filePath: string; mtimeMs: number; sizeBytes: number; stat: Stats }> = []
+      const ok = await walkMatchingFilesAsync(
+        idir,
+        3,
+        (_fp, ent) => ent.name.endsWith('.jsonl'),
+        skipCommon,
+        cutoffMs,
+        found,
+        yieldState
+      )
+      if (!ok) return null
+      for (const f of found) {
+        const agent = readImportLedgerAgentHint(f.filePath)
+        if (!agent) continue
+        pushUnique(
+          agent,
+          f.filePath,
+          `import:${path.basename(f.filePath, '.jsonl')}`,
+          f.mtimeMs,
+          f.sizeBytes,
+          f.stat,
+          true
         )
       }
     }
