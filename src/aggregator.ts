@@ -1331,100 +1331,6 @@ function buildMultiDayBuckets(now: number, days: number): TimeBucket[] {
   return buckets
 }
 
-function buildAllTimeBuckets(sessions: EnrichedSession[], now: number): TimeBucket[] {
-  const MAX_MONTH_BUCKETS = 24
-  const nowDate = new Date(now)
-  const currentMonthStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1)
-  const currentMonthEnd = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1)
-
-  let minTs = Number.POSITIVE_INFINITY
-  for (const s of sessions) {
-    for (const turn of s.state.turnsByKey.values()) {
-      const ts = turn.timestampMs
-      if (Number.isFinite(ts) && ts > 0 && ts <= currentMonthEnd.getTime() && ts < minTs) {
-        minTs = ts
-      }
-    }
-  }
-
-  if (!Number.isFinite(minTs)) {
-    const mm = String(currentMonthStart.getMonth() + 1).padStart(2, '0')
-    const yy = String(currentMonthStart.getFullYear()).slice(-2)
-    return [
-      {
-        key: `${currentMonthStart.getFullYear()}-${mm}`,
-        label: `${yy}/${mm}`,
-        startMs: currentMonthStart.getTime(),
-        endMs: currentMonthEnd.getTime(),
-        totalTokens: 0,
-        costUsd: 0,
-        byAgent: { claude: 0, codex: 0, antigravity: 0, gemini: 0 }
-      }
-    ]
-  }
-
-  const earliestDate = new Date(minTs)
-  const earliestMonthStart = new Date(earliestDate.getFullYear(), earliestDate.getMonth(), 1)
-  const totalMonths =
-    (currentMonthStart.getFullYear() - earliestMonthStart.getFullYear()) * 12 +
-    (currentMonthStart.getMonth() - earliestMonthStart.getMonth()) +
-    1
-
-  const buckets: TimeBucket[] = []
-  if (totalMonths <= MAX_MONTH_BUCKETS) {
-    for (let i = 0; i < totalMonths; i++) {
-      const start = new Date(earliestMonthStart.getFullYear(), earliestMonthStart.getMonth() + i, 1)
-      const end = new Date(start.getFullYear(), start.getMonth() + 1, 1)
-      const mm = String(start.getMonth() + 1).padStart(2, '0')
-      const yy = String(start.getFullYear()).slice(-2)
-      buckets.push({
-        key: `${start.getFullYear()}-${mm}`,
-        label: `${yy}/${mm}`,
-        startMs: start.getTime(),
-        endMs: end.getTime(),
-        totalTokens: 0,
-        costUsd: 0,
-        byAgent: { claude: 0, codex: 0, antigravity: 0, gemini: 0 }
-      })
-    }
-    return buckets
-  }
-
-  const recentCount = MAX_MONTH_BUCKETS - 1
-  const firstRecentStart = new Date(
-    currentMonthStart.getFullYear(),
-    currentMonthStart.getMonth() - (recentCount - 1),
-    1
-  )
-  const mm0 = String(earliestMonthStart.getMonth() + 1).padStart(2, '0')
-  const yy0 = String(earliestMonthStart.getFullYear()).slice(-2)
-  buckets.push({
-    key: `before-${firstRecentStart.getFullYear()}-${String(firstRecentStart.getMonth() + 1).padStart(2, '0')}`,
-    label: `≤${yy0}/${mm0}`,
-    startMs: earliestMonthStart.getTime(),
-    endMs: firstRecentStart.getTime(),
-    totalTokens: 0,
-    costUsd: 0,
-    byAgent: { claude: 0, codex: 0, antigravity: 0, gemini: 0 }
-  })
-  for (let i = 0; i < recentCount; i++) {
-    const start = new Date(firstRecentStart.getFullYear(), firstRecentStart.getMonth() + i, 1)
-    const end = new Date(start.getFullYear(), start.getMonth() + 1, 1)
-    const mm = String(start.getMonth() + 1).padStart(2, '0')
-    const yy = String(start.getFullYear()).slice(-2)
-    buckets.push({
-      key: `${start.getFullYear()}-${mm}`,
-      label: `${yy}/${mm}`,
-      startMs: start.getTime(),
-      endMs: end.getTime(),
-      totalTokens: 0,
-      costUsd: 0,
-      byAgent: { claude: 0, codex: 0, antigravity: 0, gemini: 0 }
-    })
-  }
-  return buckets
-}
-
 function aggregatePeriod(
   enriched: EnrichedSession[],
   buckets: TimeBucket[],
@@ -2190,7 +2096,6 @@ export function buildDashboardSnapshot(
     const dayBuckets = buildDayBuckets(now)
     const weekBuckets = buildMultiDayBuckets(now, 7)
     const monthBuckets = buildMultiDayBuckets(now, 30)
-    const allBuckets = buildAllTimeBuckets(scopeSessions, now)
 
     const weekStart = weekBuckets[0].startMs
     const prevWeekStart = weekStart - 7 * 86_400_000
@@ -2250,17 +2155,6 @@ export function buildDashboardSnapshot(
         monthBuckets,
         prevMonthStart,
         monthStart,
-        pricing,
-        enabledAgents,
-        omitZeroAgents,
-        includeProvenance,
-        scopeFallbackModel
-      ),
-      all: aggregatePeriod(
-        scopeSessions,
-        allBuckets,
-        0,
-        0,
         pricing,
         enabledAgents,
         omitZeroAgents,

@@ -2443,18 +2443,8 @@ function createQuotaTestSnapshot(quotas: QuotasSnapshot | undefined, nowMs: numb
     },
     sessions: [],
     periods: {
-      all: {
-        day: emptyPeriodSummary(),
-        week: emptyPeriodSummary(),
-        month: emptyPeriodSummary(),
-        all: emptyPeriodSummary()
-      },
-      worktree: {
-        day: emptyPeriodSummary(),
-        week: emptyPeriodSummary(),
-        month: emptyPeriodSummary(),
-        all: emptyPeriodSummary()
-      }
+      all: { day: emptyPeriodSummary(), week: emptyPeriodSummary(), month: emptyPeriodSummary() },
+      worktree: { day: emptyPeriodSummary(), week: emptyPeriodSummary(), month: emptyPeriodSummary() }
     }
   }
 }

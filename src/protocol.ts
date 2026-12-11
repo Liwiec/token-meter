@@ -262,14 +262,31 @@ export interface ScopedPeriodsSnapshot {
     day: PeriodSummary
     week: PeriodSummary
     month: PeriodSummary
-    all: PeriodSummary
   }
   worktree: {
     day: PeriodSummary
     week: PeriodSummary
     month: PeriodSummary
-    all: PeriodSummary
   }
+}
+
+export interface AllTimeArchiveMeta {
+  frozenBeforeMs: number
+  lastFrozenAt: number
+  lastFreezeDateKey: string
+  frozenEntryCount: number
+  archiveBytes: number
+}
+
+export interface AllTimeStatsPayload {
+  generatedAt: number
+  all: PeriodSummary
+  worktree: PeriodSummary
+  bySource?: {
+    orca: { all: PeriodSummary; worktree: PeriodSummary }
+    external: { all: PeriodSummary; worktree: PeriodSummary }
+  }
+  archive: AllTimeArchiveMeta
 }
 
 export interface PricingStatus {
@@ -491,6 +508,10 @@ declare module 'orca' {
     'quotas.refresh': {
       input: Record<string, never>
       output: QuotasSnapshot
+    }
+    'stats.allTime': {
+      input: { forceFreeze?: boolean }
+      output: AllTimeStatsPayload
     }
     'view.set': {
       input: { tab?: ViewTab; scope?: ScopeMode; locale?: string; liveAgentKey?: string | null }

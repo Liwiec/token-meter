@@ -13,6 +13,7 @@ import {
 import {
   type AgentKind,
   type AgentRunState,
+  type AllTimeStatsPayload,
   type BackgroundTaskInfo,
   classifyQuotaSeverity,
   type DashboardSnapshot,
@@ -503,8 +504,18 @@ function resolvePeriodForSource(
   snap: DashboardSnapshot,
   scope: ScopeMode,
   tab: PeriodTab,
-  sourceFilter: SourceFilterMode
+  sourceFilter: SourceFilterMode,
+  allTimeStats?: AllTimeStatsPayload | null
 ): PeriodSummary {
+  if (tab === 'all') {
+    if (!allTimeStats) return emptyFallbackPeriod()
+    const base = allTimeStats[scope] ?? emptyFallbackPeriod()
+    if (sourceFilter === 'all') return base
+    if (sourceFilter === 'orca') {
+      return allTimeStats.bySource?.orca[scope] ?? base
+    }
+    return allTimeStats.bySource?.external[scope] ?? emptyFallbackPeriod()
+  }
   const base = snap.periods[scope][tab] ?? emptyFallbackPeriod()
   if (sourceFilter === 'all') return base
   if (sourceFilter === 'orca') {
@@ -1520,7 +1531,9 @@ function renderPeriodView(
   scope: ScopeMode,
   msg: UiMessages,
   breakdown: StatsBreakdownMode = 'agent',
-  sourceFilter: SourceFilterMode = 'all'
+  sourceFilter: SourceFilterMode = 'all',
+  allTimeStats?: AllTimeStatsPayload | null,
+  isLoadingAllTime = false
 ): string {
   const chartHeader =
     periodKey === 'day'
@@ -1539,13 +1552,33 @@ function renderPeriodView(
   }
 
   const scopePeriods = snap.periods[scope]
-  const hasNonOrcaInScope = PERIOD_TABS.some((p) => {
-    const pr = scopePeriods[p]?.provenance
-    return Boolean(pr && (pr.external.tokens > 0 || pr.cli.tokens > 0))
-  })
+  const hasNonOrcaInScope =
+    (['day', 'week', 'month'] as const).some((p) => {
+      const pr = scopePeriods[p]?.provenance
+      return Boolean(pr && (pr.external.tokens > 0 || pr.cli.tokens > 0))
+    }) ||
+    Boolean(
+      allTimeStats &&
+        allTimeStats[scope].provenance &&
+        (allTimeStats[scope].provenance!.external.tokens > 0 ||
+          allTimeStats[scope].provenance!.cli.tokens > 0)
+    )
   const sourceFilterStripHtml =
     hasNonOrcaInScope || sourceFilter !== 'all'
       ? renderSourceFilterStripHtml(sourceFilter, msg)
+      : ''
+
+  const archiveNoteHtml =
+    periodKey === 'all' && allTimeStats && allTimeStats.archive.frozenBeforeMs > 0
+      ? (() => {
+          const d = new Date(allTimeStats.archive.frozenBeforeMs)
+          const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+          return `<div class="tp-kpi-meta" style="margin-top:-2px">${escapeHtml(
+            msg.navShort.all === '全部'
+              ? `已固化 ${dateStr} 之前历史 · 每周日自动更新`
+              : `Frozen before ${dateStr} · updates Sundays`
+          )}</div>`
+        })()
       : ''
 
   const periodSwitchHtml = `
@@ -1570,6 +1603,7 @@ function renderPeriodView(
       </div>
     </div>
     ${sourceFilterStripHtml}
+    ${archiveNoteHtml}
     ${
       scope === 'worktree' && (snap.workspace.project || snap.workspace.name)
         ? `<div class="tp-kpi-meta" style="margin-top:-2px">${escapeHtml(
@@ -1578,6 +1612,12 @@ function renderPeriodView(
         : ''
     }
   `
+
+  if (periodKey === 'all' && isLoadingAllTime && !allTimeStats) {
+    return `${periodSwitchHtml}<div class="tp-empty">${escapeHtml(
+      msg.navShort.all === '全部' ? '正在加载并固化历史用量…' : 'Loading all-time archive…'
+    )}</div>`
+  }
 
   const provenanceStripHtml = renderPeriodProvenanceStripHtml(period, sourceFilter, msg)
 
@@ -2423,6 +2463,8 @@ export function renderDashboardShellHtml(params: {
   isRefreshingQuotas?: boolean
   isSyncingPricing?: boolean
   quotasError?: string | null
+  allTimeStats?: AllTimeStatsPayload | null
+  isLoadingAllTime?: boolean
   collapsedGroups?: CollapsedGroups
   nowMs?: number
 }): string {
@@ -2444,6 +2486,8 @@ export function renderDashboardShellHtml(params: {
     isRefreshingQuotas = false,
     isSyncingPricing = false,
     quotasError = null,
+    allTimeStats = null,
+    isLoadingAllTime = false,
     collapsedGroups = {}
   } = params
   const nowMs = params.nowMs ?? Date.now()
@@ -2545,7 +2589,7 @@ export function renderDashboardShellHtml(params: {
         quotasError
       )
     } else {
-      const filteredPeriod = resolvePeriodForSource(snap, scope, tab, sourceFilter)
+      const filteredPeriod = resolvePeriodForSource(snap, scope, tab, sourceFilter, allTimeStats)
       mainBodyHtml = renderPeriodView(
         tab,
         filteredPeriod,
@@ -2553,7 +2597,9 @@ export function renderDashboardShellHtml(params: {
         scope,
         msg,
         statsBreakdown,
-        sourceFilter
+        sourceFilter,
+        allTimeStats,
+        isLoadingAllTime
       )
     }
 
@@ -2843,6 +2889,8 @@ export interface PanelRenderSignatureInput {
   collapsedGroups: CollapsedGroups
   themeRevision: number
   quotasRevision: number
+  allTimeRevision?: number
+  isLoadingAllTime?: boolean
 }
 
 export function computePanelRenderSignature(input: PanelRenderSignatureInput): string {
@@ -2886,7 +2934,9 @@ export function computePanelRenderSignature(input: PanelRenderSignatureInput): s
     input.quotasError,
     collapsedSig,
     input.themeRevision,
-    input.quotasRevision
+    input.quotasRevision,
+    input.allTimeRevision ?? 0,
+    input.isLoadingAllTime ?? false
   ])
 }
 
@@ -2919,6 +2969,25 @@ export function initBrowserPanel(): void {
   let localeSyncInFlight = false
   let livePollInFlight = false
   let collapsedGroups: Record<string, boolean> = {}
+  let allTimeStats: AllTimeStatsPayload | null = null
+  let isLoadingAllTime = false
+  let allTimeRevision = 0
+
+  async function loadAllTimeStats(forceFreeze = false): Promise<void> {
+    if (isLoadingAllTime || typeof window.orca === 'undefined') return
+    isLoadingAllTime = true
+    renderApp()
+    try {
+      const res = await window.orca.plugin.request('stats.allTime', { forceFreeze })
+      allTimeStats = res
+      allTimeRevision++
+    } catch (err) {
+      console.error('Failed to load all-time stats:', err)
+    } finally {
+      isLoadingAllTime = false
+      renderApp()
+    }
+  }
 
   interface StreamSecSample {
     outTarget: number
@@ -3496,7 +3565,9 @@ export function initBrowserPanel(): void {
       quotasError,
       collapsedGroups,
       themeRevision,
-      quotasRevision
+      quotasRevision,
+      allTimeRevision,
+      isLoadingAllTime
     })
     if (nextRenderSignature === lastRenderSignature) {
       return
@@ -3521,6 +3592,8 @@ export function initBrowserPanel(): void {
       isRefreshingQuotas,
       isSyncingPricing,
       quotasError,
+      allTimeStats,
+      isLoadingAllTime,
       collapsedGroups
     })
 
@@ -3583,6 +3656,9 @@ export function initBrowserPanel(): void {
         selectedLiveAgentKey = null
         syncLiveStreamEngines()
         renderApp()
+        if (currentTab === 'all') {
+          void loadAllTimeStats(false)
+        }
       }
     } catch {
       // Ignore transient poll error during reload
@@ -3735,6 +3811,9 @@ export function initBrowserPanel(): void {
         }
         syncLiveStreamEngines()
         renderApp()
+        if (currentTab === 'all') {
+          void loadAllTimeStats(false)
+        }
       }
       return
     }
@@ -3888,6 +3967,9 @@ export function initBrowserPanel(): void {
           if (acceptSnapshot(nextSnap) && selectedLiveAgentKey && snapshot) {
             const hit = findLiveAgent(snapshot, selectedLiveAgentKey)
             if (hit) liveDetailAgent = hit
+          }
+          if (currentTab === 'all') {
+            await loadAllTimeStats(false)
           }
         }
       } catch (err) {
@@ -4182,6 +4264,8 @@ export function initBrowserPanel(): void {
       renderApp()
       if (currentTab === 'live' && selectedLiveAgentKey) {
         void pollSelectedAgentOnce()
+      } else if (currentTab === 'all') {
+        void loadAllTimeStats(false)
       }
     })
 
@@ -4197,6 +4281,9 @@ export function initBrowserPanel(): void {
           dropDisabledLiveDetail()
         }
         renderApp()
+        if (currentTab === 'all') {
+          void loadAllTimeStats(false)
+        }
       })
       .catch((err) => {
         console.error('Initial dashboard.get failed:', err)
