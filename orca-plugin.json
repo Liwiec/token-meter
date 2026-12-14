@@ -3,31 +3,31 @@
   "manifestVersion": 2,
   "execution": "trusted-worker",
   "id": "token-pulse",
-  "name": "Token Pulse",
-  "version": "0.2.16",
+  "name": "Token Meter",
+  "version": "0.3.0",
   "description": "Real-time token usage, generation TPS, live model cost, and 5h/weekly quota gauges across Claude Code, Codex, Gemini, and Antigravity. Reads local agent transcripts and Orca metadata; sends only public pricing requests.",
   "author": {
-    "name": "Wilson Liu",
-    "url": "https://github.com/wilsonliu123"
+    "name": "Liwiec",
+    "url": "https://github.com/Liwiec"
   },
-  "repository": "https://github.com/wilsonliu123/orca-token-used",
-  "homepage": "https://github.com/wilsonliu123/orca-token-used",
+  "repository": "https://github.com/Liwiec/token-meter",
+  "homepage": "https://github.com/Liwiec/token-meter",
   "license": "MIT",
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/token-pulse-cover.png",
-    "alt": "Token Pulse live token throughput dashboard"
+    "alt": "Token Meter live token throughput dashboard"
   },
   "screenshots": [
     {
       "path": "assets/token-pulse-live.png",
-      "alt": "Token Pulse live model input and output rates",
+      "alt": "Token Meter live model input and output rates",
       "caption": "Live model input and output throughput",
       "theme": "dark"
     },
     {
       "path": "assets/token-pulse-detail.png",
-      "alt": "Token Pulse expanded agent telemetry view",
+      "alt": "Token Meter expanded agent telemetry view",
       "caption": "Expanded agent telemetry with token rates and cost",
       "theme": "dark"
     }
@@ -41,7 +41,7 @@
     "panels": [
       {
         "id": "dashboard",
-        "title": "Token Pulse",
+        "title": "Token Meter",
         "icon": "zap",
         "entry": "src/panel/index.html",
         "ui": "html"
@@ -50,7 +50,7 @@
     "commands": [
       {
         "id": "tokenPulse.refresh",
-        "title": "Token Pulse: Refresh Usage & Live Pricing",
+        "title": "Token Meter: Refresh Usage & Live Pricing",
         "when": "global"
       }
     ],
@@ -137,7 +137,7 @@
     "statusBarItems": [
       {
         "id": "summary",
-        "text": "Token Pulse",
+        "text": "Token Meter",
         "icon": "zap",
         "tone": "neutral",
         "tooltip": "Token usage, live TPS & estimated USD spend",

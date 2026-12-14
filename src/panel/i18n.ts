@@ -129,7 +129,7 @@ export interface UiMessages {
 
 const MESSAGES: Record<SupportedLocale, UiMessages> = {
   'zh-TW': {
-    appTitle: 'Token 算力脈衝',
+    appTitle: 'Token 用量計',
     tabs: {
       live: '即時監控',
       sessions: '當前 Worktree 對話',
@@ -294,7 +294,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   'zh-CN': {
-    appTitle: 'Token 算力脉冲',
+    appTitle: 'Token 用量计',
     tabs: {
       live: '实时监控',
       sessions: '当前 Worktree 对话',
@@ -459,7 +459,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   en: {
-    appTitle: 'Token Pulse',
+    appTitle: 'Token Meter',
     tabs: {
       live: 'Live Monitor',
       sessions: 'Worktree Conversations',
@@ -624,7 +624,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   ja: {
-    appTitle: 'Token Pulse',
+    appTitle: 'Token Meter',
     tabs: {
       live: 'ライブ監視',
       sessions: '会話セッション',
@@ -789,7 +789,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   ko: {
-    appTitle: 'Token Pulse',
+    appTitle: 'Token Meter',
     tabs: {
       live: '실시간 모니터',
       sessions: '워크트리 대화',
@@ -954,7 +954,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     }
   },
   cs: {
-    appTitle: 'Token Pulse',
+    appTitle: 'Token Meter',
     tabs: {
       live: 'Živý přehled',
       sessions: 'Konverzace worktree',

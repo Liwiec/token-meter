@@ -2029,7 +2029,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       const snap = await computeAndPublish(true)
       const dayTok = formatTokens(snap.periods.all.day.tokens.total)
       const dayCost = formatCostDisplay(snap.periods.all.day.tokens)
-      return `Token Pulse refreshed — Today: ${dayTok} tokens (${dayCost}), Live TPS: ${snap.live.tps.liveTps.toFixed(1)} tok/s`
+      return `Token Meter refreshed — Today: ${dayTok} tokens (${dayCost}), Live TPS: ${snap.live.tps.liveTps.toFixed(1)} tok/s`
     })
   )
 

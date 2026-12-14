@@ -1,6 +1,16 @@
 # Changelog
 
-All notable changes to Token Pulse are documented in this file.
+All notable changes to Token Meter are documented in this file. Versions up to 0.2.16 were released as Token Pulse by Wilson Liu.
+
+## [0.3.0] - 2026-12-14
+
+### Changed
+
+- Renamed the plugin to **Token Meter** (panel, command, status bar, and window titles in all locales) and moved the repository to `Liwiec/token-meter`. The plugin id stays `token-pulse`, so stored history and settings are kept.
+
+### Added
+
+- All-time statistics period, Codex zstd archive and external backfill ledger support, and weekly freezing of history older than 31 days with on-demand All-time loading.
 
 ## [0.2.16] - 2026-12-10
 
