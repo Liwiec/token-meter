@@ -788,8 +788,8 @@ describe('Aggregator, Left-Sidebar Project/Worktree Focus, Pure-Icon UI & i18n',
     assert.ok(!htmlSessions.includes('<script>alert("xss")</script>'))
     assert.ok(htmlSessions.includes(escapeHtml('Fix <script>alert("xss")</script> bug')))
 
-    assert.equal(getMessages('en').appTitle, 'Token Pulse')
-    assert.equal(getMessages('zh-TW').appTitle, 'Token 算力脈衝')
+    assert.equal(getMessages('en').appTitle, 'Token Meter')
+    assert.equal(getMessages('zh-TW').appTitle, 'Token 用量計')
     assert.ok(htmlSessions.includes('tp-brand-emblem'))
 
     const navBtnMatches = [
@@ -1207,7 +1207,7 @@ describe('Trusted Worker Integration, Left-Sidebar Focus Tracking & Host Contrac
         assert.equal(viewState.liveAgentKey, 'antigravity:conv-1')
 
         const cmdOut = await worker.command('tokenPulse.refresh')
-        assert.match(String(cmdOut), /Token Pulse refreshed/)
+        assert.match(String(cmdOut), /Token Meter refreshed/)
 
         const sbCalls = host.callsOf('statusBar.update')
         assert.ok(sbCalls.length >= 1)

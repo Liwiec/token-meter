@@ -1,16 +1,20 @@
-# Token Pulse
+# Token Meter
 
-Token Pulse is an Orca sidebar plugin for tracking token usage, generation speed, model pricing, and live input/output telemetry across Claude Code, Codex, Gemini CLI, and Antigravity.
+Token Meter is an Orca sidebar plugin for tracking token usage, generation speed, model pricing, live input/output telemetry, and 5-hour and weekly quotas across Claude Code, Codex, Gemini CLI, and Antigravity.
+
+## Acknowledgements
+
+Token Meter is based on [Token Pulse](https://github.com/wilsonliu123/orca-token-used) by Wilson Liu, released under the MIT License. Many thanks to Wilson Liu for the original plugin. This version adds an all-time statistics period, Codex zstd archive and external backfill ledger support, and daily freezing of history older than 21 days, and is maintained separately from the original project.
 
 ## Install
 
-From Orca's plugin directory, search for **Token Pulse**. You can also install the repository directly:
-
 ```bash
-orca plugin install wilsonliu123/orca-token-used
+orca plugin install Liwiec/token-meter
 ```
 
 The plugin uses Orca's `trusted-worker` profile. Orca will show the requested access and ask you to approve it before the worker runs.
+
+The manifest keeps the original plugin id `token-pulse`, so the plugin's stored history and settings carry over from an earlier local install. Do not install it alongside Token Pulse on the same Orca host.
 
 ## Features
 
@@ -73,32 +77,32 @@ Depending on which agents are installed, the paths include:
 - Orca-managed Codex homes under `<Orca data>/codex-runtime-home/` and
   `<Orca data>/codex-accounts/`, for their Codex transcripts and model settings.
 
-Token Pulse uses Orca's public workspace, agent, and terminal APIs for status,
+Token Meter uses Orca's public workspace, agent, and terminal APIs for status,
 workspace selection, and terminal focus. The `history:read` permission lets
 `agent.listSessions` supply recent conversation titles and workspace assignments.
 Per-turn usage, TPS, costs, and subagent relationships come from the agent's own
 files. When Orca cannot supply a session match, the session uses its transcript
 metadata. Terminal focus is available when the host supplies a terminal linked
-to the session. Token Pulse reads local tab labels from the Orca CLI's public
+to the session. Token Meter reads local tab labels from the Orca CLI's public
 terminal layout and matches them by terminal handle, and resolves local Orcabot
 worktree attribution via `orca worktree ps` with a 60-second cache. Custom Codex and Claude
 homes are discovered through `CODEX_HOME` and `CLAUDE_CONFIG_DIR` when those
 variables are available to the plugin worker.
-To read quota windows and pool usage, Token Pulse also runs
+To read quota windows and pool usage, Token Meter also runs
 `orca account list --json` with a five-minute cache (plus up to three bounded
 warm-up retries at 12s, 18s, and 25s right after Orca starts when a provider's
 initial quota snapshot is still warming up). On Windows, it uses Orca's
 bundled CLI unless `ORCA_BIN` is set. If the worker has neither `APPDATA` nor
 `ORCA_USER_DATA_PATH`, the CLI uses the user's default roaming app data folder.
 
-The settings files are parsed only for model and account-home metadata. Token Pulse uses local paths and `orca account list --json` output internally to display quotas and match sessions, and does not modify accounts or transmit credentials, emails, prompts, responses, transcript contents, or local paths.
+The settings files are parsed only for model and account-home metadata. Token Meter uses local paths and `orca account list --json` output internally to display quotas and match sessions, and does not modify accounts or transmit credentials, emails, prompts, responses, transcript contents, or local paths.
 
 The only outbound requests are public pricing reads from:
 
 - `https://openrouter.ai/api/v1/models`
 - `https://models.dev/api.json`
 
-Transcript contents, prompts, responses, and local paths are not sent to those endpoints. Token Pulse has no analytics, telemetry, advertising, or account sign-in flow.
+Transcript contents, prompts, responses, and local paths are not sent to those endpoints. Token Meter has no analytics, telemetry, advertising, or account sign-in flow.
 
 ## Settings
 
@@ -130,9 +134,8 @@ scripts/publish-plugin.sh <version> [--dry-run]
 ```
 
 The script updates the manifest, validates and tests the plugin, and pushes
-`main` and the matching `vX.Y.Z` tag. Orca automatically checks new tags on
-public repositories with the `orca-plugin` topic. After publishing, verify the
-listed version and commit in the [community catalog](https://github.com/stablyai/orca-community-plugins/blob/main/orca-catalog.json).
+`main` and the matching `vX.Y.Z` tag. This repository is not listed in Orca's
+community catalog; install it directly from GitHub as shown above.
 
 ## License
 
