@@ -1,6 +1,18 @@
 # Changelog
 
-All notable changes to Token Pulse are documented in this file.
+All notable changes to Token Meter are documented in this file. Versions up to 0.3.0 were released as Token Pulse by Wilson Liu.
+
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- **Remote host view**: On a computer paired with another Orca desktop, a switcher under the title shows that host's full dashboard (Live, Sessions, Stats including All, and Quotas) and its status bar summary. Data travels over the existing Orca pairing; no port is opened. The host must load the plugin in development mode (see README).
+- **All-time statistics period** backed by a monthly archive that freezes history older than 21 days once a day, before Claude Code deletes its transcripts.
+- **Codex zstd archives and external backfill ledgers**.
+
+### Changed
+
+- Renamed the plugin to **Token Meter** and moved development to `Liwiec/token-meter`. The plugin id stays `token-pulse`, so stored history and settings are kept.
 
 ## [0.3.0] - 2026-12-11
 

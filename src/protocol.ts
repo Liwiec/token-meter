@@ -458,8 +458,29 @@ export interface WorkspaceFocusInfo {
   path: string | null
 }
 
+export interface HostOption {
+  id: string
+  name: string
+}
+
+export type RemoteHostErrorCode = 'unreachable' | 'not-installed' | 'not-dev'
+
+/** Which machine the panel shows; present once this Orca has a paired server to choose from. */
+export interface HostViewState {
+  seq: number
+  /** Paired Orca server id, or null for this machine. */
+  selectedId: string | null
+  options: HostOption[]
+  status: 'local' | 'connecting' | 'ok' | 'error'
+  errorCode: RemoteHostErrorCode | null
+  errorDetail: string | null
+  /** When the shown remote data arrived, or null while there is none. */
+  fetchedAt: number | null
+}
+
 export interface DashboardSnapshot {
   generatedAt: number
+  host?: HostViewState
   workspace: WorkspaceFocusInfo
   pricing: PricingStatus
   quotas?: QuotasSnapshot
@@ -490,11 +511,11 @@ export interface LiveAgentPollResult {
 declare module 'orca' {
   interface PluginRequests {
     'dashboard.get': {
-      input: { forceScan?: boolean; locale?: string }
+      input: { forceScan?: boolean; locale?: string; direct?: boolean }
       output: DashboardSnapshot
     }
     'agent.livePoll': {
-      input: { sessionKey: string }
+      input: { sessionKey: string; direct?: boolean }
       output: LiveAgentPollResult
     }
     'session.focus': {
@@ -502,16 +523,20 @@ declare module 'orca' {
       output: { focused: boolean }
     }
     'pricing.refresh': {
-      input: Record<string, never>
+      input: { direct?: boolean }
       output: PricingStatus
     }
     'quotas.refresh': {
-      input: Record<string, never>
+      input: { direct?: boolean }
       output: QuotasSnapshot
     }
     'stats.allTime': {
-      input: { forceFreeze?: boolean }
+      input: { forceFreeze?: boolean; direct?: boolean }
       output: AllTimeStatsPayload
+    }
+    'host.select': {
+      input: { hostId: string | null }
+      output: DashboardSnapshot
     }
     'view.set': {
       input: { tab?: ViewTab; scope?: ScopeMode; locale?: string; liveAgentKey?: string | null }

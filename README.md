@@ -16,6 +16,21 @@ The plugin uses Orca's `trusted-worker` profile. Orca will show the requested ac
 
 The manifest keeps the original plugin id `token-pulse`, so the plugin's stored history and settings carry over from an earlier local install. Do not install it alongside Token Pulse on the same Orca host.
 
+## Watch another computer's usage
+
+With Orca on a laptop paired to a desktop, the laptop can show the desktop's token usage and quotas:
+
+1. On the desktop (the host), keep the Orca desktop app open and load the plugin from a clone of this repository in development mode. Orca answers requests from paired computers only for development plugins:
+
+   ```bash
+   orca plugin dev load <path to the token-meter folder>
+   ```
+
+2. On the laptop, install the plugin with the command above. `orca environment list` must show the desktop; otherwise run `orca environment add --name desktop --pairing-code <code>` with a code from `orca pair` on the desktop.
+3. Open the Token Meter panel on the laptop and pick the desktop under the title. The panel and the status bar then show the desktop's data, refreshed every 15 seconds. The choice is remembered.
+
+If the host goes offline, the panel keeps the last data and says so. A headless `orca serve` host cannot answer, because it does not run plugins. Terminals on the host cannot be focused from the laptop.
+
 ## Features
 
 - Compact 4-tab navigation (**Live**, **Sessions**, **Stats** with Today/Week/Month switcher, and **Quotas**) with a slim sticky tab bar and de-carded hairline telemetry layouts (`1px` dividers, `2px` left status/agent accent rails, `tabular-nums` alignment, and native light/dark Orca themes) engineered for 360px sidebars.
@@ -97,7 +112,9 @@ bundled CLI unless `ORCA_BIN` is set. If the worker has neither `APPDATA` nor
 
 The settings files are parsed only for model and account-home metadata. Token Meter uses local paths and `orca account list --json` output internally to display quotas and match sessions, and does not modify accounts or transmit credentials, emails, prompts, responses, transcript contents, or local paths.
 
-The only outbound requests are public pricing reads from:
+When you pick a paired host in the panel, Token Meter runs `orca plugin dev request --environment <host>` to read that host's dashboard, which includes session titles, workspace paths and account emails. It goes only to your own paired computer, over Orca's pairing connection.
+
+The only requests to third parties are public pricing reads from:
 
 - `https://openrouter.ai/api/v1/models`
 - `https://models.dev/api.json`

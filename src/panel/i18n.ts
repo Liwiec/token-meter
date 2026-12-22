@@ -1,4 +1,4 @@
-import type { AgentKind, AgentRunState, ViewTab } from '../protocol'
+import type { AgentKind, AgentRunState, HostViewState, ViewTab } from '../protocol'
 
 export type SupportedLocale = 'zh-TW' | 'zh-CN' | 'en' | 'ja' | 'ko' | 'cs'
 
@@ -108,6 +108,13 @@ export interface UiMessages {
   quotaNextExpiry: (when: string) => string
   allTimeArchiveNote: (date: string) => string
   allTimeLoading: string
+  hostSwitchAriaLabel: string
+  hostLocal: string
+  hostConnecting: (name: string) => string
+  hostUnreachable: (name: string) => string
+  hostNotInstalled: (name: string) => string
+  hostNotDev: (name: string) => string
+  hostStaleSince: (time: string) => string
   quotaLocalUsage5h: string
   quotaLocalUsage7d: string
   quotaTurnsShort: (count: number) => string
@@ -276,6 +283,13 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     quotaNextExpiry: (when) => `到期 ${when}`,
     allTimeArchiveNote: (date) => `已固化 ${date} 之前的歷史 · 每日自動更新`,
     allTimeLoading: '正在載入並固化歷史用量…',
+    hostSwitchAriaLabel: '切換主機',
+    hostLocal: '本機',
+    hostConnecting: (name) => `正在連線到 ${name}…`,
+    hostUnreachable: (name) => `無法連線到 ${name}，請確認該主機的 Orca 桌面版已開啟`,
+    hostNotInstalled: (name) => `${name} 未安裝 Token Meter`,
+    hostNotDev: (name) => `${name} 上的 Token Meter 需以開發模式載入：在該主機執行 orca plugin dev load <外掛資料夾>`,
+    hostStaleSince: (time) => `顯示 ${time} 的資料`,
     quotaLocalUsage5h: '本機 5h',
     quotaLocalUsage7d: '本機 7d',
     quotaTurnsShort: (count) => `${count} 輪`,
@@ -453,6 +467,13 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     quotaNextExpiry: (when) => `到期 ${when}`,
     allTimeArchiveNote: (date) => `已固化 ${date} 之前的历史 · 每日自动更新`,
     allTimeLoading: '正在加载并固化历史用量…',
+    hostSwitchAriaLabel: '切换主机',
+    hostLocal: '本机',
+    hostConnecting: (name) => `正在连接 ${name}…`,
+    hostUnreachable: (name) => `无法连接 ${name}，请确认该主机的 Orca 桌面版已打开`,
+    hostNotInstalled: (name) => `${name} 未安装 Token Meter`,
+    hostNotDev: (name) => `${name} 上的 Token Meter 需以开发模式加载：在该主机运行 orca plugin dev load <插件文件夹>`,
+    hostStaleSince: (time) => `当前显示 ${time} 的数据`,
     quotaLocalUsage5h: '本地 5h',
     quotaLocalUsage7d: '本地 7d',
     quotaTurnsShort: (count) => `${count} 轮`,
@@ -630,6 +651,13 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     quotaNextExpiry: (when) => `exp ${when}`,
     allTimeArchiveNote: (date) => `Frozen before ${date} · updates daily`,
     allTimeLoading: 'Loading all-time archive…',
+    hostSwitchAriaLabel: 'Switch host',
+    hostLocal: 'This device',
+    hostConnecting: (name) => `Connecting to ${name}…`,
+    hostUnreachable: (name) => `Cannot reach ${name}. Check that the Orca desktop app is open there`,
+    hostNotInstalled: (name) => `Token Meter is not installed on ${name}`,
+    hostNotDev: (name) => `Token Meter on ${name} must be loaded in development mode: run orca plugin dev load <plugin folder> there`,
+    hostStaleSince: (time) => `Showing data from ${time}`,
     quotaLocalUsage5h: 'Local 5h',
     quotaLocalUsage7d: 'Local 7d',
     quotaTurnsShort: (count) => `${count} turns`,
@@ -807,6 +835,13 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     quotaNextExpiry: (when) => `期限 ${when}`,
     allTimeArchiveNote: (date) => `${date} より前の履歴を確定済み · 毎日更新`,
     allTimeLoading: '全期間の履歴を読み込み中…',
+    hostSwitchAriaLabel: 'ホストを切り替え',
+    hostLocal: 'この端末',
+    hostConnecting: (name) => `${name} に接続中…`,
+    hostUnreachable: (name) => `${name} に接続できません。そのホストで Orca デスクトップ版が起動しているか確認してください`,
+    hostNotInstalled: (name) => `${name} に Token Meter がインストールされていません`,
+    hostNotDev: (name) => `${name} の Token Meter は開発モードで読み込む必要があります：そのホストで orca plugin dev load <プラグインのフォルダー> を実行してください`,
+    hostStaleSince: (time) => `${time} のデータを表示中`,
     quotaLocalUsage5h: 'ローカル 5h',
     quotaLocalUsage7d: 'ローカル 7d',
     quotaTurnsShort: (count) => `${count} 回`,
@@ -984,6 +1019,13 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     quotaNextExpiry: (when) => `만료 ${when}`,
     allTimeArchiveNote: (date) => `${date} 이전 기록 고정됨 · 매일 업데이트`,
     allTimeLoading: '전체 기록을 불러오는 중…',
+    hostSwitchAriaLabel: '호스트 전환',
+    hostLocal: '이 기기',
+    hostConnecting: (name) => `${name}에 연결 중…`,
+    hostUnreachable: (name) => `${name}에 연결할 수 없습니다. 해당 호스트에서 Orca 데스크톱 앱이 열려 있는지 확인하세요`,
+    hostNotInstalled: (name) => `${name}에 Token Meter가 설치되어 있지 않습니다`,
+    hostNotDev: (name) => `${name}의 Token Meter를 개발 모드로 불러와야 합니다: 해당 호스트에서 orca plugin dev load <플러그인 폴더>를 실행하세요`,
+    hostStaleSince: (time) => `${time} 데이터 표시 중`,
     quotaLocalUsage5h: '로컬 5h',
     quotaLocalUsage7d: '로컬 7d',
     quotaTurnsShort: (count) => `${count} 턴`,
@@ -1161,6 +1203,13 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     quotaNextExpiry: (when) => `vyprší ${when}`,
     allTimeArchiveNote: (date) => `Historie před ${date} uzamčena · aktualizace denně`,
     allTimeLoading: 'Načítání celé historie…',
+    hostSwitchAriaLabel: 'Přepnout hostitele',
+    hostLocal: 'Toto zařízení',
+    hostConnecting: (name) => `Připojování k ${name}…`,
+    hostUnreachable: (name) => `${name} není dostupný. Ověřte, že je tam spuštěná desktopová aplikace Orca`,
+    hostNotInstalled: (name) => `Na ${name} není nainstalován Token Meter`,
+    hostNotDev: (name) => `Token Meter na ${name} musí být načten ve vývojovém režimu: spusťte tam orca plugin dev load <složka pluginu>`,
+    hostStaleSince: (time) => `Zobrazena data z ${time}`,
     quotaLocalUsage5h: 'Lokálně 5h',
     quotaLocalUsage7d: 'Lokálně 7d',
     quotaTurnsShort: (count) => `${count} kol`,
@@ -1328,4 +1377,19 @@ export function formatCountdown(
   const diffMs = targetMs - nowMs
   if (diffMs <= 60_000) return msg.quotaResetSoon
   return msg.quotaResetsIn(formatDurationSpan(diffMs))
+}
+
+/** What the user should know about the selected remote host, or null when its data is current. */
+export function formatHostNotice(host: HostViewState, msg: UiMessages): string | null {
+  if (host.status === 'local' || host.status === 'ok') return null
+  const name = host.options.find((o) => o.id === host.selectedId)?.name ?? host.selectedId ?? ''
+  if (host.status === 'connecting') return msg.hostConnecting(name)
+  const reason =
+    host.errorCode === 'not-installed'
+      ? msg.hostNotInstalled(name)
+      : host.errorCode === 'not-dev'
+        ? msg.hostNotDev(name)
+        : msg.hostUnreachable(name)
+  if (host.fetchedAt === null) return reason
+  return `${reason} · ${msg.hostStaleSince(new Date(host.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}`
 }

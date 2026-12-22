@@ -47,7 +47,8 @@ function execFileJson(bin: string, args: readonly string[], signal: AbortSignal,
       },
       (err, stdout) => {
         if (err) {
-          reject(err)
+          // Keep the CLI's JSON error envelope so callers can report the real reason.
+          reject(Object.assign(err, { stdout }))
           return
         }
         try {

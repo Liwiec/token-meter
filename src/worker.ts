@@ -34,7 +34,7 @@ import {
   parseOrcaWorktreeBots,
   runOrcaJson
 } from './orca-cli'
-import { formatCostDisplay, formatTokens, getCostDisplayTooltip, getMessages } from './panel/i18n'
+import { formatCostDisplay, formatHostNotice, formatTokens, getCostDisplayTooltip, getMessages } from './panel/i18n'
 import type { SessionTranscriptState } from './parsers'
 import { PRICING_STORAGE_KEY, PricingEngine } from './pricing'
 import {
@@ -60,6 +60,13 @@ import {
   type WorktreeSessionItem
 } from './protocol'
 import { type ExecQuotaCli, QUOTAS_STORAGE_KEY, QuotaEngine } from './quotas'
+import {
+  HOST_OPTIONS_REFRESH_MS,
+  REMOTE_POLL_INTERVAL_MS,
+  RemoteHostView,
+  type RemoteHostRunner,
+  VIEW_HOST_STORAGE_KEY
+} from './remote-host'
 import {
   HISTORICAL_CACHE_STORAGE_KEY,
   LEGACY_HISTORICAL_CACHE_STORAGE_KEY,
@@ -587,6 +594,12 @@ export function setWorktreePsRunnerForTests(runner: WorktreePsRunner | null): vo
   customWorktreePsRunner = runner
 }
 
+let customRemoteHostRunner: RemoteHostRunner | null = null
+
+export function setRemoteHostRunnerForTests(runner: RemoteHostRunner | null): void {
+  customRemoteHostRunner = runner
+}
+
 export type QuotaEngineOptionsForTests = {
   execCli?: ExecQuotaCli
   warmupRetryDelaysMs?: readonly number[]
@@ -851,6 +864,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let quotaTimer: ReturnType<typeof setInterval> | null = null
   let allTimeFreezeTimer: ReturnType<typeof setInterval> | null = null
   let allTimeFreezeStartupTimer: ReturnType<typeof setTimeout> | null = null
+  let remotePollTimer: ReturnType<typeof setInterval> | null = null
+  let hostOptionsTimer: ReturnType<typeof setInterval> | null = null
   let quotaWarmupTimer: ReturnType<typeof setTimeout> | null = null
   let statusDebounceTimer: ReturnType<typeof setTimeout> | null = null
   let stopped = false
@@ -1419,8 +1434,57 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return write
   }
 
+  const remoteHost = new RemoteHostView(() => {
+    if (stopped) return
+    const snap = getViewSnapshot()
+    try {
+      orca.panels.post('dashboard.updated', snap)
+    } catch {
+      // Ignore if no panels are open
+    }
+    scheduleStatusBarUpdate(snap)
+  }, customRemoteHostRunner ?? undefined)
+
+  /** The snapshot the panel shows: the selected remote host's, or this machine's. */
+  function getViewSnapshot(): DashboardSnapshot {
+    if (!remoteHost.isRemote) return remoteHost.decorate(latestSnapshot ?? buildSnapshotFromCurrentState())
+    // Until the first answer the panel shows only the connection state, never this machine's numbers.
+    const empty = (): DashboardSnapshot =>
+      buildDashboardSnapshot([], { byNativeId: new Map(), accountHomes: new Map() }, pricing, {
+        ...runtime,
+        focusedId: null,
+        focusedProject: null,
+        focusedName: null,
+        focusedBranch: null,
+        focusedPath: null,
+        knownWorkspaces: [],
+        liveAgents: []
+      }, 0)
+    return sanitizeJsonValue(remoteHost.decorate(remoteHost.current ?? empty()))
+  }
+
   async function updateStatusBar(snap: DashboardSnapshot): Promise<void> {
     if (stopped || !orca.host.has('statusBar.update')) return
+    const hostName = remoteHost.hostName
+    if (hostName !== null) {
+      if (!remoteHost.current) {
+        const state = remoteHost.getState()
+        try {
+          await orca.host.call('statusBar.update', {
+            id: 'summary',
+            text: `${hostName} · —`,
+            icon: 'activity',
+            tone: state.status === 'error' ? 'warning' : 'neutral',
+            tooltip: formatHostNotice(state, getMessages(currentLocale)) ?? hostName,
+            visible: true
+          })
+        } catch {
+          // Ignore on headless or unsupported surface
+        }
+        return
+      }
+      snap = remoteHost.current
+    }
     const quotaAlert = evaluateStatusBarQuotaAlert(snap.quotas, quotaAlertPercent)
     const msg = getMessages(currentLocale)
     const dayTokens = snap.periods.all.day.tokens
@@ -1430,13 +1494,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const costStr = formatCostDisplay(dayTokens)
     const costTip = getCostDisplayTooltip(dayTokens, msg)
     const tpsPart = tpsVal > 0 ? `${tpsVal.toFixed(1)} tok/s · ` : ''
-    const text = `${tpsPart}${tokStr} (${costStr})${quotaAlert.suffix}`
+    const text = `${hostName !== null ? `${hostName} · ` : ''}${tpsPart}${tokStr} (${costStr})${quotaAlert.suffix}`
 
     const activeModels = snap.live.agents
       .slice(0, 3)
       .map((a) => `${a.providerLabel} ${a.modelLabel} (${msg.states[a.state]})`)
       .join(' | ')
     const tooltipLines = [`${msg.appTitle} — ${msg.tabs.day}: ${tokStr} tok · ${costStr}`]
+    const hostNotice = hostName !== null ? formatHostNotice(remoteHost.getState(), msg) : null
+    if (hostNotice) tooltipLines.push(hostNotice)
     if (costTip) tooltipLines.push(costTip)
     if (activeModels) tooltipLines.push(activeModels)
     if (quotaAlert.summaryParts.length > 0) {
@@ -1505,12 +1571,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   async function publishSnapshot(forceHistFlush: boolean): Promise<DashboardSnapshot> {
     const snap = buildSnapshotFromCurrentState()
     if (stopped) return snap
-    try {
-      orca.panels.post('dashboard.updated', snap)
-    } catch {
-      // Ignore if no panels are open
+    if (!remoteHost.isRemote) {
+      try {
+        orca.panels.post('dashboard.updated', remoteHost.decorate(snap))
+      } catch {
+        // Ignore if no panels are open
+      }
+      scheduleStatusBarUpdate(snap)
     }
-    scheduleStatusBarUpdate(snap)
     if (!stopped) {
       void flushHistoricalCache(forceHistFlush).catch(() => {
         // Ignore background historical cache flush failure
@@ -1688,13 +1756,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   let hadQuotaCache = false
   try {
-    const [cachedPricing, cachedHist, cachedQuotas, savedLocale, cachedAllTime] = await Promise.all([
+    const [cachedPricing, cachedHist, cachedQuotas, savedLocale, cachedAllTime, savedHost] = await Promise.all([
       orca.storage.get(PRICING_STORAGE_KEY),
       orca.storage.get(HISTORICAL_CACHE_STORAGE_KEY),
       orca.storage.get(QUOTAS_STORAGE_KEY),
       orca.storage.get(LOCALE_STORAGE_KEY),
-      orca.storage.get(ALL_TIME_ARCHIVE_STORAGE_KEY)
+      orca.storage.get(ALL_TIME_ARCHIVE_STORAGE_KEY),
+      orca.storage.get(VIEW_HOST_STORAGE_KEY)
     ])
+    if (typeof savedHost === 'string' && savedHost) remoteHost.select(savedHost)
     if (cachedPricing) pricing.loadFromCache(cachedPricing)
     if (cachedHist) scanner.hydrateHistoricalCache(cachedHist)
     if (cachedQuotas) quotas.loadFromCache(cachedQuotas)
@@ -1827,58 +1897,93 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   // Register Panel RPC handlers
   disposables.push(
     orca.panels.handle('dashboard.get', async (input) => {
-      if (stopped) return latestSnapshot ?? buildSnapshotFromCurrentState()
-      const requestedLocale = typeof input?.locale === 'string' ? input.locale.trim() : ''
-      if (requestedLocale && requestedLocale !== currentLocale) {
-        currentLocale = requestedLocale
-        if (!stopped) {
-          const localeToSave = currentLocale
+      if (input?.direct) return await getLocalDashboard(input)
+      if (remoteHost.isRemote) {
+        applyRequestedLocale(input?.locale)
+        if (input?.forceScan) void refreshHostOptions().catch(() => {})
+        if (input?.forceScan || !remoteHost.current) await remoteHost.refresh(Boolean(input?.forceScan))
+        return getViewSnapshot()
+      }
+      if (input?.forceScan) void refreshHostOptions().catch(() => {})
+      const local = await getLocalDashboard(input)
+      // The user may have switched hosts while the scan ran.
+      return remoteHost.isRemote ? getViewSnapshot() : remoteHost.decorate(local)
+    })
+  )
+
+  function applyRequestedLocale(locale: unknown): void {
+    const requestedLocale = typeof locale === 'string' ? locale.trim() : ''
+    if (requestedLocale && requestedLocale !== currentLocale) {
+      currentLocale = requestedLocale
+      if (!stopped) {
+        const localeToSave = currentLocale
+        setImmediate(() => {
+          if (stopped) return
+          void orca.storage.set(LOCALE_STORAGE_KEY, localeToSave).catch(() => {
+            // Ignore storage error
+          })
+        })
+        if (latestSnapshot) {
+          scheduleStatusBarUpdate(latestSnapshot)
+        }
+      }
+    }
+  }
+
+  async function getLocalDashboard(input?: {
+    forceScan?: boolean
+    locale?: string
+    direct?: boolean
+  }): Promise<DashboardSnapshot> {
+    if (stopped) return latestSnapshot ?? buildSnapshotFromCurrentState()
+    applyRequestedLocale(input?.locale)
+    if (stopped) return latestSnapshot ?? buildSnapshotFromCurrentState()
+    if (input?.forceScan) {
+      return await computeAndPublish(true)
+    }
+    if (latestSnapshot !== null) {
+      const snapshotAgeMs = Date.now() - latestSnapshot.generatedAt
+      const isStale = snapshotAgeMs >= Math.max(1000, livePollSeconds * 1000)
+      const focusChanged = latestSnapshot.workspace.id !== runtime.focusedId
+      if (!refreshInFlight && phase1Done) {
+        if (focusChanged) {
           setImmediate(() => {
-            if (stopped) return
-            void orca.storage.set(LOCALE_STORAGE_KEY, localeToSave).catch(() => {
-              // Ignore storage error
+            if (stopped || refreshInFlight) return
+            void computeAndPublish(false, phase2Running ? { hotOnly: true } : undefined).catch(() => {
+              // Ignore background workspace-context refresh error
             })
           })
-          if (latestSnapshot) {
-            scheduleStatusBarUpdate(latestSnapshot)
-          }
+        } else if (!phase2Running && isStale) {
+          setImmediate(() => {
+            if (stopped || refreshInFlight) return
+            void computeAndPublish(false).catch(() => {
+              // Ignore background refresh error
+            })
+          })
         }
       }
-      if (stopped) return latestSnapshot ?? buildSnapshotFromCurrentState()
-      if (input?.forceScan) {
-        return await computeAndPublish(true)
-      }
-      if (latestSnapshot !== null) {
-        const snapshotAgeMs = Date.now() - latestSnapshot.generatedAt
-        const isStale = snapshotAgeMs >= Math.max(1000, livePollSeconds * 1000)
-        const focusChanged = latestSnapshot.workspace.id !== runtime.focusedId
-        if (!refreshInFlight && phase1Done) {
-          if (focusChanged) {
-            setImmediate(() => {
-              if (stopped || refreshInFlight) return
-              void computeAndPublish(false, phase2Running ? { hotOnly: true } : undefined).catch(() => {
-                // Ignore background workspace-context refresh error
-              })
-            })
-          } else if (!phase2Running && isStale) {
-            setImmediate(() => {
-              if (stopped || refreshInFlight) return
-              void computeAndPublish(false).catch(() => {
-                // Ignore background refresh error
-              })
-            })
-          }
-        }
-        return latestSnapshot
-      }
-      if (!phase1Done && phase1Promise) {
-        await phase1Promise
-      }
-      if (stopped) return latestSnapshot ?? buildSnapshotFromCurrentState()
-      if (latestSnapshot !== null) {
-        return latestSnapshot
-      }
-      return await computeAndPublish(false)
+      return latestSnapshot
+    }
+    if (!phase1Done && phase1Promise) {
+      await phase1Promise
+    }
+    if (stopped) return latestSnapshot ?? buildSnapshotFromCurrentState()
+    if (latestSnapshot !== null) {
+      return latestSnapshot
+    }
+    return await computeAndPublish(false)
+  }
+
+  disposables.push(
+    orca.panels.handle('host.select', async (input) => {
+      const hostId = typeof input?.hostId === 'string' && input.hostId ? input.hostId : null
+      remoteHost.select(hostId)
+      void orca.storage.set(VIEW_HOST_STORAGE_KEY, hostId).catch(() => {
+        // Ignore storage error; the choice still holds for this session
+      })
+      if (!stopped) scheduleStatusBarUpdate(getViewSnapshot())
+      await remoteHost.refresh()
+      return getViewSnapshot()
     })
   )
 
@@ -1889,6 +1994,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       if (!sessionKey || sessionKey.length > 512) {
         return { generatedAt: now, agent: null }
       }
+      if (remoteHost.isRemote && !input?.direct) return await remoteHost.pollLiveAgent(sessionKey)
       if (!phase1Done && phase1Promise) await phase1Promise
       if (stopped) return { generatedAt: now, agent: null }
       scanner.refreshJournal(now, 800)
@@ -1925,7 +2031,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   )
 
   disposables.push(
-    orca.panels.handle('pricing.refresh', async () => {
+    orca.panels.handle('pricing.refresh', async (input) => {
+      if (remoteHost.isRemote && !input?.direct) {
+        const status = await remoteHost.request('pricing.refresh', {}, true)
+        await remoteHost.refresh()
+        return status
+      }
       await Promise.allSettled([syncPricingAndPersist(), refreshQuotasAndPersist(true)])
       await computeAndPublish(false, { hotOnly: phase2Running })
       return sanitizeJsonValue(pricing.getStatus())
@@ -1933,7 +2044,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   )
 
   disposables.push(
-    orca.panels.handle('quotas.refresh', async () => {
+    orca.panels.handle('quotas.refresh', async (input) => {
+      if (remoteHost.isRemote && !input?.direct) {
+        const fresh = await remoteHost.request('quotas.refresh', {}, true)
+        await remoteHost.refresh()
+        return fresh
+      }
       await refreshQuotasAndPersist(true)
       const snap = await computeAndPublish(false, { hotOnly: phase2Running })
       return sanitizeJsonValue(
@@ -1947,6 +2063,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   disposables.push(
     orca.panels.handle('stats.allTime', async (input) => {
+      if (remoteHost.isRemote && !input?.direct) {
+        return await remoteHost.request('stats.allTime', { forceFreeze: Boolean(input?.forceFreeze) }, true)
+      }
       const archive = await ensureAllTimeArchive(Boolean(input?.forceFreeze))
       const recentSessions = lastScannedSessions.length > 0 ? lastScannedSessions : scanner.getSessions()
       const enabledAgents = ALL_AGENTS.filter((a) => !disabledAgents.has(a))
@@ -2028,8 +2147,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   // Register Command Palette / Status Bar click command
   disposables.push(
     orca.commands.register('tokenPulse.refresh', async () => {
-      await Promise.allSettled([syncPricingAndPersist(), refreshQuotasAndPersist(true)])
-      const snap = await computeAndPublish(true)
+      let snap: DashboardSnapshot
+      if (remoteHost.isRemote) {
+        await remoteHost.refresh(true)
+        const state = remoteHost.getState()
+        if (state.status === 'error' || !remoteHost.current) {
+          return formatHostNotice(state, getMessages(currentLocale)) ?? 'Token Meter: remote host unavailable'
+        }
+        snap = remoteHost.current
+      } else {
+        await Promise.allSettled([syncPricingAndPersist(), refreshQuotasAndPersist(true)])
+        snap = await computeAndPublish(true)
+      }
       const dayTok = formatTokens(snap.periods.all.day.tokens.total)
       const dayCost = formatCostDisplay(snap.periods.all.day.tokens)
       return `Token Meter refreshed — Today: ${dayTok} tokens (${dayCost}), Live TPS: ${snap.live.tps.liveTps.toFixed(1)} tok/s`
@@ -2226,6 +2355,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       clearTimeout(allTimeFreezeStartupTimer)
       allTimeFreezeStartupTimer = null
     }
+    if (remotePollTimer) {
+      clearInterval(remotePollTimer)
+      remotePollTimer = null
+    }
+    if (hostOptionsTimer) {
+      clearInterval(hostOptionsTimer)
+      hostOptionsTimer = null
+    }
+    remoteHost.dispose()
     clearQuotaWarmupTimer()
     if (statusDebounceTimer) {
       clearTimeout(statusDebounceTimer)
@@ -2256,6 +2394,17 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
 
   scheduleTimers()
+  const refreshHostOptions = async (): Promise<void> => {
+    if (await remoteHost.loadOptions()) await orca.storage.set(VIEW_HOST_STORAGE_KEY, null)
+  }
+  void refreshHostOptions().catch(() => {
+    // Ignore; the next check retries
+  })
+  void remoteHost.refresh()
+  hostOptionsTimer = setInterval(() => {
+    void refreshHostOptions().catch(() => {})
+  }, HOST_OPTIONS_REFRESH_MS)
+  remotePollTimer = setInterval(() => void remoteHost.refresh(), REMOTE_POLL_INTERVAL_MS)
   // Launch non-blocking two-phase startup (Phase 1 hot pass -> Phase 2 time-sliced 65-day backfill)
   initialWorkspacesReady = new Promise<void>((resolve) => {
     resolveInitialWorkspaces = resolve

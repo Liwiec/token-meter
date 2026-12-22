@@ -52,6 +52,7 @@ import {
   type CostDisplayInput,
   formatCostDisplay,
   formatCountdown,
+  formatHostNotice,
   formatDurationSpan,
   formatElapsedDuration,
   formatRateTokPerSec,
@@ -2608,6 +2609,43 @@ export function renderQuotasView(
   `
 }
 
+/** Machine switcher, shown only when this Orca is paired with other servers. */
+function renderHostSwitchHtml(snap: DashboardSnapshot | null, pendingHostId: string | null | undefined, msg: UiMessages): string {
+  const host = snap?.host
+  if (!host || (host.options.length === 0 && host.selectedId === null)) return ''
+  const activeId = pendingHostId !== undefined ? pendingHostId : host.selectedId
+  const choices = [{ id: null as string | null, name: msg.hostLocal }, ...host.options]
+  const notice = pendingHostId === undefined ? formatHostNotice(host, msg) : null
+  return `
+    <div class="tp-host-row">
+      <div class="tp-source-switch" role="group" aria-label="${escapeHtml(msg.hostSwitchAriaLabel)}">
+        ${choices
+          .map(
+            (c) => `
+          <button
+            type="button"
+            class="tp-scope-btn ${c.id === activeId ? 'active' : ''}"
+            data-host-id="${escapeHtml(c.id ?? '')}"
+            aria-pressed="${c.id === activeId ? 'true' : 'false'}"
+          >${escapeHtml(c.name)}</button>`
+          )
+          .join('')}
+      </div>
+      ${notice && host.fetchedAt !== null ? `<div class="tp-quota-reason-banner" title="${escapeHtml(host.errorDetail ?? '')}">${escapeHtml(notice)}</div>` : ''}
+    </div>
+  `
+}
+
+/** Replaces the dashboard while the chosen host has sent no data, so nothing reads as zero usage. */
+function resolveHostPlaceholder(snap: DashboardSnapshot | null, pendingHostId: string | null | undefined, msg: UiMessages): string | null {
+  const host = snap?.host
+  if (!host) return null
+  if (pendingHostId) {
+    return msg.hostConnecting(host.options.find((o) => o.id === pendingHostId)?.name ?? pendingHostId)
+  }
+  return pendingHostId === undefined && host.fetchedAt === null ? formatHostNotice(host, msg) : null
+}
+
 export function renderDashboardShellHtml(params: {
   snap: DashboardSnapshot | null
   tab: ViewTab
@@ -2630,6 +2668,8 @@ export function renderDashboardShellHtml(params: {
   allTimeStats?: AllTimeStatsPayload | null
   isLoadingAllTime?: boolean
   collapsedGroups?: CollapsedGroups
+  /** Host the user just picked while its first answer is on the way; null is this machine. */
+  pendingHostId?: string | null
   nowMs?: number
 }): string {
   const {
@@ -2719,8 +2759,11 @@ export function renderDashboardShellHtml(params: {
 
   let mainBodyHtml = `<div class="tp-empty">${escapeHtml(tab === 'quotas' ? msg.quotaLoadingLabel : 'Loading…')}</div>`
   let pricingFooterHtml = ''
+  const hostPlaceholder = resolveHostPlaceholder(snap, params.pendingHostId, msg)
 
-  if (snap) {
+  if (hostPlaceholder !== null) {
+    mainBodyHtml = `<div class="tp-empty" title="${escapeHtml(snap?.host?.errorDetail ?? '')}">${escapeHtml(hostPlaceholder)}</div>`
+  } else if (snap) {
     if (tab === 'live') {
       if (resolvedExpandedAgent) {
         mainBodyHtml = `<div id="tp-live-detail-root">${renderLiveAgentDetailHtml(resolvedExpandedAgent, msg, nowMs)}</div>`
@@ -2815,6 +2858,7 @@ export function renderDashboardShellHtml(params: {
         </button>
       </div>
     </header>
+    ${renderHostSwitchHtml(snap, params.pendingHostId, msg)}
 
     <div class="tp-nav-sticky">
       <nav class="tp-nav" role="tablist">
@@ -2842,6 +2886,7 @@ export type FocusAnchor =
   | { kind: 'card'; sessionKey: string }
   | { kind: 'tab'; tab: string }
   | { kind: 'source-filter'; sourceFilter: string }
+  | { kind: 'host'; hostId: string }
   | { kind: 'sessions-scope'; scope: string }
   | { kind: 'sessions-sort'; sort: string }
 
@@ -2914,6 +2959,10 @@ export function captureFocusAnchor(
   if (sourceFilterBtn && sourceFilterBtn.dataset.sourceFilter) {
     return { kind: 'source-filter', sourceFilter: sourceFilterBtn.dataset.sourceFilter }
   }
+  const hostBtn = el.closest<HTMLElement>('[data-host-id]')
+  if (hostBtn) {
+    return { kind: 'host', hostId: hostBtn.dataset.hostId ?? '' }
+  }
   const tabBtn = el.closest<HTMLElement>('[data-tab]')
   if (tabBtn && tabBtn.dataset.tab) {
     return { kind: 'tab', tab: tabBtn.dataset.tab }
@@ -2975,6 +3024,13 @@ export function restoreFocusAnchor(
   } else if (anchor.kind === 'source-filter') {
     for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-source-filter]'))) {
       if (el.dataset.sourceFilter === anchor.sourceFilter) {
+        match = el
+        break
+      }
+    }
+  } else if (anchor.kind === 'host') {
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-host-id]'))) {
+      if ((el.dataset.hostId ?? '') === anchor.hostId) {
         match = el
         break
       }
@@ -3058,6 +3114,7 @@ export interface PanelRenderSignatureInput {
   quotasRevision: number
   allTimeRevision?: number
   isLoadingAllTime?: boolean
+  pendingHostId?: string | null
 }
 
 export function computePanelRenderSignature(input: PanelRenderSignatureInput): string {
@@ -3104,7 +3161,9 @@ export function computePanelRenderSignature(input: PanelRenderSignatureInput): s
     input.themeRevision,
     input.quotasRevision,
     input.allTimeRevision ?? 0,
-    input.isLoadingAllTime ?? false
+    input.isLoadingAllTime ?? false,
+    input.snap?.host ?? null,
+    input.pendingHostId === undefined ? 0 : [input.pendingHostId]
   ])
 }
 
@@ -3143,20 +3202,58 @@ export function initBrowserPanel(): void {
   let allTimeStats: AllTimeStatsPayload | null = null
   let isLoadingAllTime = false
   let allTimeRevision = 0
+  let allTimeLoadToken = 0
+  let pendingHostId: string | null | undefined
 
   async function loadAllTimeStats(forceFreeze = false): Promise<void> {
     if (isLoadingAllTime || typeof window.orca === 'undefined') return
     isLoadingAllTime = true
+    const token = ++allTimeLoadToken
     renderApp()
     try {
       const res = await window.orca.plugin.request('stats.allTime', { forceFreeze })
+      if (token !== allTimeLoadToken) return
       allTimeStats = res
       allTimeRevision++
     } catch (err) {
       console.error('Failed to load all-time stats:', err)
     } finally {
-      isLoadingAllTime = false
+      if (token === allTimeLoadToken) {
+        isLoadingAllTime = false
+        renderApp()
+      }
+    }
+  }
+
+  /** Drops everything that belongs to the previously shown machine. */
+  function resetHostScopedState(): void {
+    allTimeLoadToken++
+    allTimeStats = null
+    allTimeRevision++
+    isLoadingAllTime = false
+    quotasError = null
+    selectedLiveAgentKey = null
+    liveDetailAgent = null
+    resetStreamState()
+    prevRaceActive = new Map()
+    finishingRacers = new Map()
+    syncLiveStreamEngines()
+  }
+
+  async function selectHost(hostId: string | null): Promise<void> {
+    if (typeof window.orca === 'undefined') return
+    if (hostId === (pendingHostId !== undefined ? pendingHostId : (snapshot?.host?.selectedId ?? null))) return
+    pendingHostId = hostId
+    renderApp()
+    try {
+      const nextSnap = await window.orca.plugin.request('host.select', { hostId })
+      if (pendingHostId === hostId) acceptSnapshot(nextSnap)
+    } catch (err) {
+      console.error('Failed to switch host:', err)
+    } finally {
+      if (pendingHostId === hostId) pendingHostId = undefined
       renderApp()
+      if (currentTab === 'all' && !allTimeStats) void loadAllTimeStats(false)
     }
   }
 
@@ -3272,7 +3369,13 @@ export function initBrowserPanel(): void {
   }
 
   function acceptSnapshot(nextSnap: DashboardSnapshot): boolean {
-    if (snapshot && nextSnap.generatedAt < snapshot.generatedAt) return false
+    const prevHost = snapshot?.host
+    const nextHost = nextSnap.host
+    if (prevHost && nextHost && nextHost.seq < prevHost.seq) return false
+    const hostChanged = (prevHost?.selectedId ?? null) !== (nextHost?.selectedId ?? null)
+    // Clocks differ between machines, so ages compare only within one host.
+    if (snapshot && !hostChanged && nextSnap.generatedAt < snapshot.generatedAt) return false
+    if (snapshot && hostChanged) resetHostScopedState()
     snapshot = nextSnap
     syncRaceFinishAnimations(nextSnap, Date.now())
     return true
@@ -3798,7 +3901,8 @@ export function initBrowserPanel(): void {
       themeRevision,
       quotasRevision,
       allTimeRevision,
-      isLoadingAllTime
+      isLoadingAllTime,
+      pendingHostId
     })
     if (nextRenderSignature === lastRenderSignature) {
       return
@@ -3827,6 +3931,7 @@ export function initBrowserPanel(): void {
       allTimeStats,
       isLoadingAllTime,
       collapsedGroups,
+      pendingHostId,
       nowMs: renderNowMs
     })
 
@@ -4094,6 +4199,12 @@ export function initBrowserPanel(): void {
         // Ignore
       }
       renderApp()
+      return
+    }
+
+    const hostBtn = target.closest<HTMLButtonElement>('[data-host-id]')
+    if (hostBtn) {
+      await selectHost(hostBtn.dataset.hostId || null)
       return
     }
 

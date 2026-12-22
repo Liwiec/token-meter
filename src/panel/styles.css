@@ -426,6 +426,13 @@ body {
   flex-wrap: wrap;
 }
 
+.tp-host-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 14px 6px;
+}
+
 /* ==================== Typography & Shared Micro-Labels ==================== */
 .tp-kpi-label {
   font-size: 9.5px;
