@@ -8,9 +8,15 @@ Token Meter is based on [Token Pulse](https://github.com/wilsonliu123/orca-token
 
 ## Install
 
+In Orca, open **Settings → Plugins**, search the community plugins for **Token Meter**, and install it. Orca keeps plugins installed this way up to date by default.
+
+To install from GitHub instead, choose **Add plugin → From a Git URL…** on the same page and enter `https://github.com/Liwiec/token-meter`, or run:
+
 ```bash
 orca plugin install Liwiec/token-meter
 ```
+
+Plugins installed from a Git URL do not update automatically; use **Check for update** on the Plugins page.
 
 The plugin uses Orca's `trusted-worker` profile. Orca will show the requested access and ask you to approve it before the worker runs.
 
@@ -26,7 +32,7 @@ With Orca on a laptop paired to a desktop, the laptop can show the desktop's tok
    orca plugin dev load <path to the token-meter folder>
    ```
 
-2. On the laptop, install the plugin with the command above. `orca environment list` must show the desktop; otherwise run `orca environment add --name desktop --pairing-code <code>` with a code from `orca pair` on the desktop.
+2. On the laptop, install the plugin as described above. `orca environment list` must show the desktop; otherwise run `orca environment add --name desktop --pairing-code <code>` with a code from `orca pair` on the desktop.
 3. Open the Token Meter panel on the laptop. With one paired host it shows the desktop right away; with several, pick one under the title. The panel and the status bar then show the desktop's data, refreshed every 15 seconds. The choice is remembered.
 
 If the host goes offline, the panel keeps the last data and says so. A headless `orca serve` host cannot answer, because it does not run plugins. Terminals on the host cannot be focused from the laptop.
@@ -151,8 +157,9 @@ scripts/publish-plugin.sh <version> [--dry-run]
 ```
 
 The script updates the manifest, validates and tests the plugin, and pushes
-`main` and the matching `vX.Y.Z` tag. This repository is not listed in Orca's
-community catalog; install it directly from GitHub as shown above.
+`main` and the matching `vX.Y.Z` tag. Orca's community catalog lists new tags
+automatically because the repository has the `orca-plugin` topic. Check the
+listing at <https://orca.dev/plugins/Liwiec/token-meter>.
 
 ## License
 
