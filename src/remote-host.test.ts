@@ -133,6 +133,16 @@ describe('Remote host view', () => {
     assert.equal(view.isRemote, false)
   })
 
+  test('follows a paired host only when there is exactly one', async () => {
+    const two = new RemoteHostView(() => {}, fakeCli({ environments: () => [DESKTOP, { id: 'env-2' }] }).run)
+    await two.loadOptions()
+    assert.equal(two.selectSoleHost(), false)
+    const one = new RemoteHostView(() => {}, fakeCli({}).run)
+    await one.loadOptions()
+    assert.equal(one.selectSoleHost(), true)
+    assert.equal(one.hostName, 'desktop')
+  })
+
   test('panel shows the switcher, and never zero usage for an unreachable host', () => {
     const base = { tab: 'day' as const, scope: 'all' as const, locale: 'zh-CN' }
     assert.ok(!renderDashboardShellHtml({ ...base, snap: makeSnapshot(1) }).includes('data-host-id'))
@@ -164,6 +174,11 @@ describe('Remote host view', () => {
     const worker = await mountWorker(workerModule, { host })
     try {
       assert.deepEqual(worker.refusals, [])
+      // A sole paired host is shown without a click.
+      await new Promise((r) => setTimeout(r, 50))
+      const auto = await worker.request('dashboard.get', {})
+      assert.equal(auto.host?.selectedId, 'env-1')
+      assert.equal(auto.periods.all.day.tokens.total, 777_000)
       const remote = await worker.request('host.select', { hostId: 'env-1' })
       assert.equal(remote.host?.status, 'ok')
       assert.equal(remote.periods.all.day.tokens.total, 777_000)
@@ -176,6 +191,10 @@ describe('Remote host view', () => {
       const local = await worker.request('host.select', { hostId: null })
       assert.equal(local.host?.status, 'local')
       assert.ok((local.host?.seq ?? 0) > (remote.host?.seq ?? 0))
+      // Picking this machine is remembered instead of falling back to the host.
+      assert.equal(host.data().storage['viewHost.v1'], 'local')
+      const kept = await worker.request('dashboard.get', { forceScan: true })
+      assert.equal(kept.host?.selectedId, null)
     } finally {
       await worker.deactivate()
       workerModule.setRemoteHostRunnerForTests(null)

@@ -27,7 +27,7 @@ With Orca on a laptop paired to a desktop, the laptop can show the desktop's tok
    ```
 
 2. On the laptop, install the plugin with the command above. `orca environment list` must show the desktop; otherwise run `orca environment add --name desktop --pairing-code <code>` with a code from `orca pair` on the desktop.
-3. Open the Token Meter panel on the laptop and pick the desktop under the title. The panel and the status bar then show the desktop's data, refreshed every 15 seconds. The choice is remembered.
+3. Open the Token Meter panel on the laptop. With one paired host it shows the desktop right away; with several, pick one under the title. The panel and the status bar then show the desktop's data, refreshed every 15 seconds. The choice is remembered.
 
 If the host goes offline, the panel keeps the last data and says so. A headless `orca serve` host cannot answer, because it does not run plugins. Terminals on the host cannot be focused from the laptop.
 

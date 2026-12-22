@@ -12,6 +12,8 @@ import type {
 } from './protocol'
 
 export const VIEW_HOST_STORAGE_KEY = 'viewHost.v1'
+/** Stored when the user picked this machine; nothing stored means the view follows a sole paired host. */
+export const LOCAL_HOST_CHOICE = 'local'
 export const REMOTE_POLL_INTERVAL_MS = 15_000
 export const HOST_OPTIONS_REFRESH_MS = 5 * 60_000
 /** Each live poll starts one CLI process, so the panel's 1s poll is answered from cache in between. */
@@ -151,6 +153,13 @@ export class RemoteHostView {
   /** Adds the host switcher state; machines without paired servers keep the plain snapshot. */
   decorate(snap: DashboardSnapshot): DashboardSnapshot {
     return this.options.length > 0 || this.switched ? { ...snap, host: this.getState() } : snap
+  }
+
+  /** A computer paired with one host works on that host's accounts, so show it until the user picks. */
+  selectSoleHost(): boolean {
+    if (this.isRemote || this.options.length !== 1) return false
+    this.select(this.options[0].id)
+    return true
   }
 
   select(hostId: string | null): void {

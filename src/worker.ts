@@ -62,6 +62,7 @@ import {
 import { type ExecQuotaCli, QUOTAS_STORAGE_KEY, QuotaEngine } from './quotas'
 import {
   HOST_OPTIONS_REFRESH_MS,
+  LOCAL_HOST_CHOICE,
   REMOTE_POLL_INTERVAL_MS,
   RemoteHostView,
   type RemoteHostRunner,
@@ -864,6 +865,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let quotaTimer: ReturnType<typeof setInterval> | null = null
   let allTimeFreezeTimer: ReturnType<typeof setInterval> | null = null
   let allTimeFreezeStartupTimer: ReturnType<typeof setTimeout> | null = null
+  let followSoleHost = true
   let remotePollTimer: ReturnType<typeof setInterval> | null = null
   let hostOptionsTimer: ReturnType<typeof setInterval> | null = null
   let quotaWarmupTimer: ReturnType<typeof setTimeout> | null = null
@@ -1764,7 +1766,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       orca.storage.get(ALL_TIME_ARCHIVE_STORAGE_KEY),
       orca.storage.get(VIEW_HOST_STORAGE_KEY)
     ])
-    if (typeof savedHost === 'string' && savedHost) remoteHost.select(savedHost)
+    if (typeof savedHost === 'string' && savedHost) {
+      followSoleHost = false
+      if (savedHost !== LOCAL_HOST_CHOICE) remoteHost.select(savedHost)
+    }
     if (cachedPricing) pricing.loadFromCache(cachedPricing)
     if (cachedHist) scanner.hydrateHistoricalCache(cachedHist)
     if (cachedQuotas) quotas.loadFromCache(cachedQuotas)
@@ -1977,8 +1982,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   disposables.push(
     orca.panels.handle('host.select', async (input) => {
       const hostId = typeof input?.hostId === 'string' && input.hostId ? input.hostId : null
+      followSoleHost = false
       remoteHost.select(hostId)
-      void orca.storage.set(VIEW_HOST_STORAGE_KEY, hostId).catch(() => {
+      void orca.storage.set(VIEW_HOST_STORAGE_KEY, hostId ?? LOCAL_HOST_CHOICE).catch(() => {
         // Ignore storage error; the choice still holds for this session
       })
       if (!stopped) scheduleStatusBarUpdate(getViewSnapshot())
@@ -2395,7 +2401,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   scheduleTimers()
   const refreshHostOptions = async (): Promise<void> => {
-    if (await remoteHost.loadOptions()) await orca.storage.set(VIEW_HOST_STORAGE_KEY, null)
+    const lost = await remoteHost.loadOptions()
+    if (stopped) return
+    if (lost) followSoleHost = true
+    if (followSoleHost && remoteHost.selectSoleHost()) void remoteHost.refresh()
+    if (lost) await orca.storage.set(VIEW_HOST_STORAGE_KEY, null)
   }
   void refreshHostOptions().catch(() => {
     // Ignore; the next check retries

@@ -2,6 +2,12 @@
 
 All notable changes to Token Meter are documented in this file. Versions up to 0.3.0 were released as Token Pulse by Wilson Liu.
 
+## [0.4.1] - 2026-12-22
+
+### Changed
+
+- A computer paired with exactly one Orca host now shows that host's dashboard by default. Picking **This device** is remembered.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
