@@ -2,6 +2,12 @@
 
 All notable changes to Token Meter are documented in this file. Versions up to 0.3.0 were released as Token Pulse by Wilson Liu.
 
+## [0.5.1] - 2026-12-22
+
+### Fixed
+
+- Paired computers no longer show incomplete all-time totals for the first minutes after the host starts.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

@@ -1917,7 +1917,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     try {
       const now = Date.now()
       if (allTimeArchive && (!sharedAllTime || now - sharedAllTime.at >= SHARE_ALL_TIME_REFRESH_MS)) {
-        sharedAllTime = { at: now, payload: buildLocalAllTime(allTimeArchive) }
+        // Totals are incomplete until the startup backfill ends, so do not keep them.
+        sharedAllTime = { at: phase2Running ? 0 : now, payload: buildLocalAllTime(allTimeArchive) }
       }
       share.publish({ snapshot: latestSnapshot, allTime: sharedAllTime?.payload ?? null }, now)
     } catch (err) {
