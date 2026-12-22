@@ -2,6 +2,17 @@
 
 All notable changes to Token Meter are documented in this file. Versions up to 0.3.0 were released as Token Pulse by Wilson Liu.
 
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- **Share usage with paired computers** setting, on by default. The dashboard is written to the plugin's log in Orca's memory, where paired computers read it.
+
+### Changed
+
+- A host no longer needs the plugin in development mode: the same store or GitHub install works on the host and on the computers paired with it. Both sides need 0.5.0.
+- Refreshing on a paired computer reads the host's latest data and no longer makes the host refresh its quotas or prices.
+
 ## [0.4.1] - 2026-12-22
 
 ### Changed

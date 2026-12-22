@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "token-pulse",
   "name": "Token Meter",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Real-time token usage, generation TPS, live model cost, and 5h/weekly quota gauges across Claude Code, Codex, Gemini, and Antigravity. Reads local agent transcripts and Orca metadata; sends only public pricing requests.",
   "author": {
     "name": "Liwiec",
@@ -104,6 +104,13 @@
         "default": 85,
         "minimum": 0,
         "maximum": 100
+      },
+      {
+        "key": "shareWithPairedComputers",
+        "title": "Share usage with paired computers",
+        "description": "Writes this computer's dashboard, including session titles, project names and account emails, to this plugin's log in Orca's memory, so Token Meter on computers paired with this Orca can show it.",
+        "type": "boolean",
+        "default": true
       },
       {
         "key": "enableClaude",

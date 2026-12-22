@@ -1165,7 +1165,7 @@ describe('Usage Source Provenance Attribution (Option 2)', () => {
       manifest.capabilities.map((c) => c.kind),
       ['workspace:read', 'workspace:write', 'agent:read', 'history:read', 'storage:own', 'settings:own']
     )
-    assert.equal(manifest.contributes.settings.length, 8)
+    assert.equal(manifest.contributes.settings.length, 9)
     assert.equal(HISTORICAL_CACHE_STORAGE_KEY, 'historicalSessions.v7')
 
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-prov-v6v7-'))

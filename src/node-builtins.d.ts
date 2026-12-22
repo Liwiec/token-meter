@@ -92,10 +92,16 @@ declare module 'node:zlib' {
   export function zstdDecompressSync(buffer: Uint8Array): Buffer
   export function zstdCompressSync(buffer: Uint8Array | string): Buffer
   export function createZstdDecompress(): ZstdTransform
+  export function brotliCompressSync(data: string, options?: { params?: Record<number, number> }): Buffer
+  export function brotliDecompressSync(data: Uint8Array, options?: { maxOutputLength?: number }): Buffer
+  export const constants: { BROTLI_PARAM_QUALITY: number }
   const zlibDefault: {
     zstdDecompressSync?: typeof zstdDecompressSync
     zstdCompressSync?: typeof zstdCompressSync
     createZstdDecompress?: typeof createZstdDecompress
+    brotliCompressSync: typeof brotliCompressSync
+    brotliDecompressSync: typeof brotliDecompressSync
+    constants: typeof constants
   }
   export default zlibDefault
 }

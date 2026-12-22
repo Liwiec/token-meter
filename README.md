@@ -24,18 +24,19 @@ The manifest keeps the original plugin id `token-pulse`, so the plugin's stored 
 
 ## Watch another computer's usage
 
-With Orca on a laptop paired to a desktop, the laptop can show the desktop's token usage and quotas:
+Install Token Meter the same way on both computers. With Orca on a laptop paired to a desktop, the laptop then shows the desktop's token usage and quotas:
 
-1. On the desktop (the host), keep the Orca desktop app open and load the plugin from a clone of this repository in development mode. Orca answers requests from paired computers only for development plugins:
+- **Desktop (the host)**: keep the Orca desktop app open. It shows its own usage.
+- **Laptop**: with one paired host, the panel and the status bar show the desktop right away; with several, pick one under the title. Pick **This device** to see the laptop's own usage. The choice is remembered.
 
-   ```bash
-   orca plugin dev load <path to the token-meter folder>
-   ```
+If the laptop is not paired yet, get a code with `orca pair` on the desktop and add it on the laptop.
 
-2. On the laptop, install the plugin as described above. `orca environment list` must show the desktop; otherwise run `orca environment add --name desktop --pairing-code <code>` with a code from `orca pair` on the desktop.
-3. Open the Token Meter panel on the laptop. With one paired host it shows the desktop right away; with several, pick one under the title. The panel and the status bar then show the desktop's data, refreshed every 15 seconds. The choice is remembered.
+The desktop writes its dashboard to the plugin's log in Orca's memory, at most every 15 seconds, and the laptop reads that log over the existing Orca pairing. This has a few effects:
 
-If the host goes offline, the panel keeps the last data and says so. A headless `orca serve` host cannot answer, because it does not run plugins. Terminals on the host cannot be focused from the laptop.
+- The laptop can lag up to about 30 seconds behind, and it cannot make the desktop refresh its quotas.
+- Anyone who can read the plugin log on the desktop, including paired computers with full access, can read what the dashboard shows, such as session titles, project names and account emails. To stop this, switch off **Share usage with paired computers** in the plugin settings on the desktop.
+- The **All** period appears once it has been opened on the desktop.
+- If the host goes offline or stops sharing, the panel keeps the last data and says so. A headless `orca serve` host cannot share, because it does not run plugins. Terminals on the host cannot be focused from the laptop.
 
 ## Features
 
@@ -118,7 +119,7 @@ bundled CLI unless `ORCA_BIN` is set. If the worker has neither `APPDATA` nor
 
 The settings files are parsed only for model and account-home metadata. Token Meter uses local paths and `orca account list --json` output internally to display quotas and match sessions, and does not modify accounts or transmit credentials, emails, prompts, responses, transcript contents, or local paths.
 
-When you pick a paired host in the panel, Token Meter runs `orca plugin dev request --environment <host>` to read that host's dashboard, which includes session titles, workspace paths and account emails. It goes only to your own paired computer, over Orca's pairing connection.
+Token Meter writes this computer's dashboard, which includes session titles, workspace paths and account emails, to its own plugin log in Orca's memory. Paired computers read it with `orca plugin logs --environment <host>` over Orca's existing pairing connection, and nothing is sent anywhere else. Switch off **Share usage with paired computers** to stop writing it.
 
 The only requests to third parties are public pricing reads from:
 

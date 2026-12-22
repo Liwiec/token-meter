@@ -6,39 +6,26 @@ import type {
   HostViewState,
   LiveAgentCard,
   LiveAgentPollResult,
-  PricingStatus,
-  QuotasSnapshot,
   RemoteHostErrorCode
 } from './protocol'
+import { decodeShare, SHARE_HEARTBEAT_MS, type SharedPayload } from './share-channel'
 
 export const VIEW_HOST_STORAGE_KEY = 'viewHost.v1'
 /** Stored when the user picked this machine; nothing stored means the view follows a sole paired host. */
 export const LOCAL_HOST_CHOICE = 'local'
 export const REMOTE_POLL_INTERVAL_MS = 15_000
 export const HOST_OPTIONS_REFRESH_MS = 5 * 60_000
-/** Each live poll starts one CLI process, so the panel's 1s poll is answered from cache in between. */
-export const REMOTE_LIVE_POLL_MIN_MS = 2_000
+/** A running host prints at least once per heartbeat; past this it has stopped sharing. */
+export const REMOTE_STALE_MS = 3 * SHARE_HEARTBEAT_MS
 
 const PLUGIN_ID_SUFFIX = '.token-pulse'
-const LIST_TIMEOUT_MS = 15_000
-const REQUEST_TIMEOUT_MS = 30_000
-const LONG_REQUEST_TIMEOUT_MS = 110_000
-/** The CLI waits past the handler deadline while the host starts the worker. */
-const CLI_GRACE_MS = 35_000
+const CLI_TIMEOUT_MS = 30_000
 
 export type RemoteHostRunner = (
   args: readonly string[],
   signal: AbortSignal,
   timeoutMs: number
 ) => Promise<unknown>
-
-interface RemoteResponses {
-  'dashboard.get': DashboardSnapshot
-  'agent.livePoll': LiveAgentPollResult
-  'pricing.refresh': PricingStatus
-  'quotas.refresh': QuotasSnapshot
-  'stats.allTime': AllTimeStatsPayload
-}
 
 export class RemoteHostError extends Error {
   readonly code: RemoteHostErrorCode
@@ -63,17 +50,20 @@ export function parseHostOptions(payload: unknown): HostOption[] | null {
   return options
 }
 
-/** Finds the host's copy of this plugin; only development plugins answer requests from the CLI. */
-export function resolveRemotePluginKey(payload: unknown): string {
+/** Finds the host's copies of this plugin; a store install and a development folder can coexist. */
+export function resolveRemotePluginKeys(payload: unknown): string[] {
   const plugins = (payload as { result?: { plugins?: unknown } } | null)?.result?.plugins
-  const matches = (Array.isArray(plugins) ? plugins : []).filter(
-    (p): p is { pluginKey: string; isDev?: boolean } =>
-      typeof p?.pluginKey === 'string' && p.pluginKey.endsWith(PLUGIN_ID_SUFFIX)
-  )
-  if (matches.length === 0) throw new RemoteHostError('not-installed', 'token-pulse is not installed on the host')
-  const dev = matches.find((p) => p.isDev === true)
-  if (!dev) throw new RemoteHostError('not-dev', `${matches[0].pluginKey} is not a development plugin on the host`)
-  return dev.pluginKey
+  const keys = (Array.isArray(plugins) ? plugins : [])
+    .filter((p) => typeof p?.pluginKey === 'string' && p.pluginKey.endsWith(PLUGIN_ID_SUFFIX))
+    .sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running'))
+    .map((p) => p.pluginKey as string)
+  if (keys.length === 0) throw new RemoteHostError('not-installed', 'Token Meter is not installed on the host')
+  return keys
+}
+
+function readLogLines(payload: unknown): string[] {
+  const lines = (payload as { result?: { lines?: unknown } } | null)?.result?.lines
+  return (Array.isArray(lines) ? lines : []).flatMap((l) => (typeof l?.line === 'string' ? [l.line as string] : []))
 }
 
 function toRemoteHostError(err: unknown): RemoteHostError {
@@ -101,8 +91,8 @@ function withoutTerminalIds(cards: LiveAgentCard[]): LiveAgentCard[] {
 }
 
 /**
- * Shows another paired Orca host's dashboard. Requests travel over the existing Orca pairing
- * (`orca plugin dev request --environment`), so no port is opened and no account is shared.
+ * Shows another paired Orca host's dashboard, read from its plugin log over the existing Orca
+ * pairing (`orca plugin logs --environment`), so no port is opened and no account is shared.
  */
 export class RemoteHostView {
   private options: HostOption[] = []
@@ -110,12 +100,12 @@ export class RemoteHostView {
   /** Rises on every switch, so the panel can drop answers that belong to the previous host. */
   private seq = Date.now()
   private switched = false
-  private snapshot: DashboardSnapshot | null = null
+  private shared: SharedPayload | null = null
+  private shareId: string | null = null
   private error: RemoteHostError | null = null
   private fetchedAt: number | null = null
   private pluginKey: string | null = null
-  private refreshInFlight: { seq: number; force: boolean; done: Promise<void> } | null = null
-  private livePoll: { key: string; at: number; result: Promise<LiveAgentPollResult> } | null = null
+  private refreshInFlight: { seq: number; done: Promise<void> } | null = null
   private readonly abort = new AbortController()
   private readonly run: RemoteHostRunner
   private readonly onChange: () => void
@@ -130,7 +120,11 @@ export class RemoteHostView {
   }
 
   get current(): DashboardSnapshot | null {
-    return this.snapshot
+    return this.shared?.snapshot ?? null
+  }
+
+  get allTime(): AllTimeStatsPayload | null {
+    return this.shared?.allTime ?? null
   }
 
   get hostName(): string | null {
@@ -143,7 +137,7 @@ export class RemoteHostView {
       seq: this.seq,
       selectedId: this.selectedId,
       options: this.options,
-      status: !this.isRemote ? 'local' : this.error ? 'error' : this.snapshot ? 'ok' : 'connecting',
+      status: !this.isRemote ? 'local' : this.error ? 'error' : this.shared ? 'ok' : 'connecting',
       errorCode: this.error?.code ?? null,
       errorDetail: this.error?.message ?? null,
       fetchedAt: this.fetchedAt
@@ -167,18 +161,18 @@ export class RemoteHostView {
     this.selectedId = hostId
     this.seq++
     this.switched = true
-    this.snapshot = null
+    this.shared = null
+    this.shareId = null
     this.error = null
     this.fetchedAt = null
     this.pluginKey = null
-    this.livePoll = null
   }
 
   /** Returns true when the selected host is no longer paired and the view fell back to this machine. */
   async loadOptions(): Promise<boolean> {
     let next: HostOption[] | null
     try {
-      next = parseHostOptions(await this.run(['environment', 'list', '--json'], this.abort.signal, LIST_TIMEOUT_MS))
+      next = parseHostOptions(await this.run(['environment', 'list', '--json'], this.abort.signal, CLI_TIMEOUT_MS))
     } catch {
       return false
     }
@@ -191,99 +185,74 @@ export class RemoteHostView {
     return lost
   }
 
-  async refresh(force = false): Promise<void> {
+  async refresh(): Promise<void> {
     if (!this.isRemote || this.abort.signal.aborted) return
-    const seq = this.seq
-    const running = this.refreshInFlight
-    if (running && running.seq === seq) {
-      await running.done
-      if (!force || running.force) return
-      return await this.refresh(true)
+    if (this.refreshInFlight?.seq !== this.seq) {
+      this.refreshInFlight = { seq: this.seq, done: this.fetchShared(this.seq) }
     }
-    const done = this.fetchSnapshot(seq, force)
-    const entry = { seq, force, done }
-    this.refreshInFlight = entry
-    try {
-      await done
-    } finally {
-      if (this.refreshInFlight === entry) this.refreshInFlight = null
-    }
+    const entry = this.refreshInFlight
+    await entry.done
+    if (this.refreshInFlight === entry) this.refreshInFlight = null
   }
 
-  private async fetchSnapshot(seq: number, force: boolean): Promise<void> {
+  private async fetchShared(seq: number): Promise<void> {
     try {
-      const snap = await this.request('dashboard.get', { forceScan: force }, force)
+      const { id, payload } = await this.readShare(seq)
       if (seq !== this.seq) return
-      this.snapshot = {
-        ...snap,
-        live: {
-          ...snap.live,
-          agents: withoutTerminalIds(snap.live.agents),
-          subagents: withoutTerminalIds(snap.live.subagents ?? [])
+      if (id !== this.shareId) {
+        const { live } = payload.snapshot
+        this.shared = {
+          ...payload,
+          snapshot: {
+            ...payload.snapshot,
+            live: {
+              ...live,
+              agents: withoutTerminalIds(live.agents),
+              subagents: withoutTerminalIds(live.subagents ?? [])
+            }
+          }
         }
+        this.shareId = id
+        this.fetchedAt = Date.now()
+      } else if (Date.now() - (this.fetchedAt ?? 0) > REMOTE_STALE_MS) {
+        throw new RemoteHostError('no-data', 'The host stopped sharing its usage')
       }
-      this.fetchedAt = Date.now()
       this.error = null
     } catch (err) {
       if (seq !== this.seq) return
+      // The plugin may have been reinstalled under another key; look it up again next time.
+      this.pluginKey = null
       this.error = toRemoteHostError(err)
     }
     if (!this.abort.signal.aborted) this.onChange()
   }
 
-  pollLiveAgent(sessionKey: string): Promise<LiveAgentPollResult> {
-    const now = Date.now()
-    if (this.livePoll?.key === sessionKey && now - this.livePoll.at < REMOTE_LIVE_POLL_MIN_MS) {
-      return this.livePoll.result
+  private async readShare(seq: number): Promise<{ id: string; payload: SharedPayload }> {
+    const target = ['--environment', this.selectedId ?? '', '--json']
+    const keys = this.pluginKey
+      ? [this.pluginKey]
+      : resolveRemotePluginKeys(await this.exec(['plugin', 'list', ...target]))
+    for (const key of keys) {
+      const share = decodeShare(readLogLines(await this.exec(['plugin', 'logs', key, ...target])))
+      if (!share) continue
+      if (seq === this.seq) this.pluginKey = key
+      return share
     }
-    const result = this.request('agent.livePoll', { sessionKey }).then((res) => ({
-      ...res,
-      agent: res.agent ? withoutTerminalIds([res.agent])[0] : null
-    }))
-    this.livePoll = { key: sessionKey, at: now, result }
-    return result
+    throw new RemoteHostError('no-data', `${keys.join(', ')} shares no usage`)
   }
 
-  async request<K extends keyof RemoteResponses>(
-    name: K,
-    input: Record<string, unknown> = {},
-    long = false
-  ): Promise<RemoteResponses[K]> {
-    const environment = this.selectedId
-    if (environment === null) throw new RemoteHostError('unreachable', 'No remote host selected')
-    const seq = this.seq
-    try {
-      let key = this.pluginKey
-      if (key === null) {
-        const list = await this.exec(['plugin', 'list', '--environment', environment, '--json'], LIST_TIMEOUT_MS)
-        key = resolveRemotePluginKey(list)
-        if (seq === this.seq) this.pluginKey = key
-      }
-      const timeoutMs = long ? LONG_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS
-      const payload = await this.exec(
-        [
-          'plugin', 'dev', 'request', key, name,
-          // `direct` asks for the host's own data even while its panel shows a third machine.
-          '--data', JSON.stringify({ ...input, direct: true }),
-          '--timeout-ms', String(timeoutMs),
-          '--environment', environment, '--json'
-        ],
-        timeoutMs + CLI_GRACE_MS
-      )
-      const result = (payload as { result?: { result?: unknown } } | null)?.result?.result
-      if (!result || typeof result !== 'object') {
-        throw new RemoteHostError('unreachable', `The host returned no data for ${name}`)
-      }
-      return result as RemoteResponses[K]
-    } catch (err) {
-      // The plugin may have been reinstalled under another key; look it up again next time.
-      if (seq === this.seq) this.pluginKey = null
-      throw toRemoteHostError(err)
+  /** The panel's 1s poll of one session, answered from the last shared dashboard. */
+  pollLiveAgent(sessionKey: string): LiveAgentPollResult {
+    const snap = this.current
+    const cards = snap ? [...snap.live.agents, ...snap.live.subagents] : []
+    return {
+      generatedAt: snap?.generatedAt ?? Date.now(),
+      agent: cards.find((card) => card.sessionKey === sessionKey) ?? null
     }
   }
 
-  private async exec(args: readonly string[], timeoutMs: number): Promise<unknown> {
-    const payload = await this.run(args, this.abort.signal, timeoutMs)
+  private async exec(args: readonly string[]): Promise<unknown> {
+    const payload = await this.run(args, this.abort.signal, CLI_TIMEOUT_MS)
     if (isOrcaCliErrorPayload(payload)) throw payload
     return payload
   }

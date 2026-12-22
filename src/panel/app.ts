@@ -1749,6 +1749,10 @@ function renderPeriodView(
   if (periodKey === 'all' && isLoadingAllTime && !allTimeStats) {
     return `${periodSwitchHtml}<div class="tp-empty">${escapeHtml(msg.allTimeLoading)}</div>`
   }
+  const remoteHost = snap.host?.options.find((o) => o.id === snap.host?.selectedId)
+  if (periodKey === 'all' && remoteHost && !allTimeStats) {
+    return `${periodSwitchHtml}<div class="tp-empty">${escapeHtml(msg.hostAllTimeMissing(remoteHost.name))}</div>`
+  }
 
   const provenanceStripHtml = renderPeriodProvenanceStripHtml(period, sourceFilter, msg)
   const periodCacheHit = computeCacheHitPercent(period.tokens)

@@ -463,7 +463,7 @@ export interface HostOption {
   name: string
 }
 
-export type RemoteHostErrorCode = 'unreachable' | 'not-installed' | 'not-dev'
+export type RemoteHostErrorCode = 'unreachable' | 'not-installed' | 'no-data'
 
 /** Which machine the panel shows; present once this Orca has a paired server to choose from. */
 export interface HostViewState {
@@ -511,11 +511,11 @@ export interface LiveAgentPollResult {
 declare module 'orca' {
   interface PluginRequests {
     'dashboard.get': {
-      input: { forceScan?: boolean; locale?: string; direct?: boolean }
+      input: { forceScan?: boolean; locale?: string }
       output: DashboardSnapshot
     }
     'agent.livePoll': {
-      input: { sessionKey: string; direct?: boolean }
+      input: { sessionKey: string }
       output: LiveAgentPollResult
     }
     'session.focus': {
@@ -523,15 +523,15 @@ declare module 'orca' {
       output: { focused: boolean }
     }
     'pricing.refresh': {
-      input: { direct?: boolean }
+      input: Record<string, never>
       output: PricingStatus
     }
     'quotas.refresh': {
-      input: { direct?: boolean }
+      input: Record<string, never>
       output: QuotasSnapshot
     }
     'stats.allTime': {
-      input: { forceFreeze?: boolean; direct?: boolean }
+      input: { forceFreeze?: boolean }
       output: AllTimeStatsPayload
     }
     'host.select': {

@@ -113,7 +113,8 @@ export interface UiMessages {
   hostConnecting: (name: string) => string
   hostUnreachable: (name: string) => string
   hostNotInstalled: (name: string) => string
-  hostNotDev: (name: string) => string
+  hostNoData: (name: string) => string
+  hostAllTimeMissing: (name: string) => string
   hostStaleSince: (time: string) => string
   quotaLocalUsage5h: string
   quotaLocalUsage7d: string
@@ -288,7 +289,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     hostConnecting: (name) => `正在連線到 ${name}…`,
     hostUnreachable: (name) => `無法連線到 ${name}，請確認該主機的 Orca 桌面版已開啟`,
     hostNotInstalled: (name) => `${name} 未安裝 Token Meter`,
-    hostNotDev: (name) => `${name} 上的 Token Meter 需以開發模式載入：在該主機執行 orca plugin dev load <外掛資料夾>`,
+    hostNoData: (name) =>
+      `${name} 上的 Token Meter 沒有提供用量資料，請更新到 0.5.0 以上，並在外掛設定中開啟與配對電腦共用`,
+    hostAllTimeMissing: (name) => `${name} 尚無全部時間的統計，請先在該主機上開啟一次「全部」`,
     hostStaleSince: (time) => `顯示 ${time} 的資料`,
     quotaLocalUsage5h: '本機 5h',
     quotaLocalUsage7d: '本機 7d',
@@ -472,7 +475,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     hostConnecting: (name) => `正在连接 ${name}…`,
     hostUnreachable: (name) => `无法连接 ${name}，请确认该主机的 Orca 桌面版已打开`,
     hostNotInstalled: (name) => `${name} 未安装 Token Meter`,
-    hostNotDev: (name) => `${name} 上的 Token Meter 需以开发模式加载：在该主机运行 orca plugin dev load <插件文件夹>`,
+    hostNoData: (name) =>
+      `${name} 上的 Token Meter 没有提供用量数据，请更新到 0.5.0 或更高版本，并在插件设置中开启与配对电脑共享`,
+    hostAllTimeMissing: (name) => `${name} 还没有全部时间的统计，请先在该主机上打开一次“全部”`,
     hostStaleSince: (time) => `当前显示 ${time} 的数据`,
     quotaLocalUsage5h: '本地 5h',
     quotaLocalUsage7d: '本地 7d',
@@ -656,7 +661,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     hostConnecting: (name) => `Connecting to ${name}…`,
     hostUnreachable: (name) => `Cannot reach ${name}. Check that the Orca desktop app is open there`,
     hostNotInstalled: (name) => `Token Meter is not installed on ${name}`,
-    hostNotDev: (name) => `Token Meter on ${name} must be loaded in development mode: run orca plugin dev load <plugin folder> there`,
+    hostNoData: (name) =>
+      `Token Meter on ${name} shares no usage. Update it to 0.5.0 or later and keep sharing with paired computers on in its settings`,
+    hostAllTimeMissing: (name) => `${name} has no all-time statistics yet. Open All once on that host`,
     hostStaleSince: (time) => `Showing data from ${time}`,
     quotaLocalUsage5h: 'Local 5h',
     quotaLocalUsage7d: 'Local 7d',
@@ -840,7 +847,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     hostConnecting: (name) => `${name} に接続中…`,
     hostUnreachable: (name) => `${name} に接続できません。そのホストで Orca デスクトップ版が起動しているか確認してください`,
     hostNotInstalled: (name) => `${name} に Token Meter がインストールされていません`,
-    hostNotDev: (name) => `${name} の Token Meter は開発モードで読み込む必要があります：そのホストで orca plugin dev load <プラグインのフォルダー> を実行してください`,
+    hostNoData: (name) =>
+      `${name} の Token Meter から使用量が共有されていません。0.5.0 以降に更新し、プラグイン設定でペアリング済みコンピューターとの共有を有効にしてください`,
+    hostAllTimeMissing: (name) => `${name} には全期間の統計がまだありません。そのホストで「すべて」を一度開いてください`,
     hostStaleSince: (time) => `${time} のデータを表示中`,
     quotaLocalUsage5h: 'ローカル 5h',
     quotaLocalUsage7d: 'ローカル 7d',
@@ -1024,7 +1033,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     hostConnecting: (name) => `${name}에 연결 중…`,
     hostUnreachable: (name) => `${name}에 연결할 수 없습니다. 해당 호스트에서 Orca 데스크톱 앱이 열려 있는지 확인하세요`,
     hostNotInstalled: (name) => `${name}에 Token Meter가 설치되어 있지 않습니다`,
-    hostNotDev: (name) => `${name}의 Token Meter를 개발 모드로 불러와야 합니다: 해당 호스트에서 orca plugin dev load <플러그인 폴더>를 실행하세요`,
+    hostNoData: (name) =>
+      `${name}의 Token Meter가 사용량을 공유하지 않습니다. 0.5.0 이상으로 업데이트하고 플러그인 설정에서 페어링된 컴퓨터와의 공유를 켜세요`,
+    hostAllTimeMissing: (name) => `${name}에 전체 기간 통계가 아직 없습니다. 해당 호스트에서 전체 탭을 한 번 여세요`,
     hostStaleSince: (time) => `${time} 데이터 표시 중`,
     quotaLocalUsage5h: '로컬 5h',
     quotaLocalUsage7d: '로컬 7d',
@@ -1208,7 +1219,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     hostConnecting: (name) => `Připojování k ${name}…`,
     hostUnreachable: (name) => `${name} není dostupný. Ověřte, že je tam spuštěná desktopová aplikace Orca`,
     hostNotInstalled: (name) => `Na ${name} není nainstalován Token Meter`,
-    hostNotDev: (name) => `Token Meter na ${name} musí být načten ve vývojovém režimu: spusťte tam orca plugin dev load <složka pluginu>`,
+    hostNoData: (name) =>
+      `Token Meter na ${name} nesdílí data o využití. Aktualizujte ho na verzi 0.5.0 nebo novější a v nastavení pluginu ponechte zapnuté sdílení se spárovanými počítači`,
+    hostAllTimeMissing: (name) => `${name} zatím nemá celkové statistiky. Otevřete na daném hostiteli jednou záložku Vše`,
     hostStaleSince: (time) => `Zobrazena data z ${time}`,
     quotaLocalUsage5h: 'Lokálně 5h',
     quotaLocalUsage7d: 'Lokálně 7d',
@@ -1387,8 +1400,8 @@ export function formatHostNotice(host: HostViewState, msg: UiMessages): string |
   const reason =
     host.errorCode === 'not-installed'
       ? msg.hostNotInstalled(name)
-      : host.errorCode === 'not-dev'
-        ? msg.hostNotDev(name)
+      : host.errorCode === 'no-data'
+        ? msg.hostNoData(name)
         : msg.hostUnreachable(name)
   if (host.fetchedAt === null) return reason
   return `${reason} · ${msg.hostStaleSince(new Date(host.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}`

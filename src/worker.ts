@@ -38,6 +38,7 @@ import { formatCostDisplay, formatHostNotice, formatTokens, getCostDisplayToolti
 import type { SessionTranscriptState } from './parsers'
 import { PRICING_STORAGE_KEY, PricingEngine } from './pricing'
 import {
+  type AllTimeStatsPayload,
   type AgentKind,
   applyCostAvailabilityFlags,
   type BotSummaryRow,
@@ -68,6 +69,7 @@ import {
   type RemoteHostRunner,
   VIEW_HOST_STORAGE_KEY
 } from './remote-host'
+import { SHARE_INTERVAL_MS, SharePublisher } from './share-channel'
 import {
   HISTORICAL_CACHE_STORAGE_KEY,
   LEGACY_HISTORICAL_CACHE_STORAGE_KEY,
@@ -75,6 +77,7 @@ import {
 } from './scanner'
 
 const LOCALE_STORAGE_KEY = 'lastLocale.v1'
+const SHARE_ALL_TIME_REFRESH_MS = 5 * 60_000
 const VALID_TABS: readonly ViewTab[] = ['live', 'sessions', 'day', 'week', 'month', 'all', 'quotas']
 export const MAX_TAB_TITLE_CONCURRENCY = 3
 export const BOT_OWNERSHIP_TTL_MS = 60_000
@@ -859,6 +862,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let livePollSeconds = 2
   let dailyBudgetUsd = 0
   let quotaAlertPercent = 85
+  let shareWithPaired = true
+  const share = new SharePublisher((line) => orca.log(line))
+  let sharedAllTime: { at: number; payload: AllTimeStatsPayload } | null = null
   let disabledAgents = new Set<AgentKind>()
   let pollTimer: ReturnType<typeof setInterval> | null = null
   let pricingTimer: ReturnType<typeof setInterval> | null = null
@@ -866,6 +872,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let allTimeFreezeTimer: ReturnType<typeof setInterval> | null = null
   let allTimeFreezeStartupTimer: ReturnType<typeof setTimeout> | null = null
   let followSoleHost = true
+  let shareTimer: ReturnType<typeof setInterval> | null = null
   let remotePollTimer: ReturnType<typeof setInterval> | null = null
   let hostOptionsTimer: ReturnType<typeof setInterval> | null = null
   let quotaWarmupTimer: ReturnType<typeof setTimeout> | null = null
@@ -1020,6 +1027,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       if (Number.isFinite(quotaPct) && quotaPct >= 0 && quotaPct <= 100) {
         quotaAlertPercent = Math.round(quotaPct)
       }
+      shareWithPaired = all.shareWithPairedComputers !== false
+      if (!shareWithPaired) share.clear()
       const disabled = new Set<AgentKind>()
       for (const [agent, key] of AGENT_ENABLE_SETTING) {
         if (all[key] === false) disabled.add(agent)
@@ -1107,7 +1116,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       try {
         await refreshWorkspaces()
       } catch (err) {
-        if (!stopped) orca.log(`workspace.list failed: ${err instanceof Error ? err.message : String(err)}`)
+        if (!stopped) share.log(`workspace.list failed: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
     if (stopped) return
@@ -1121,7 +1130,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         if (revision === contextRevision) lastReadContext = context
       }
     } catch (err) {
-      if (!stopped) orca.log(`workspace.readContext failed: ${err instanceof Error ? err.message : String(err)}`)
+      if (!stopped) share.log(`workspace.readContext failed: ${err instanceof Error ? err.message : String(err)}`)
     }
     resolveFocusedWorkspace()
     if (stopped || revision !== contextRevision || !orca.host.has('agents.list')) return
@@ -1186,7 +1195,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         }
         return { workspaceId, agents }
       } catch (err) {
-        if (!stopped) orca.log(`agents.list failed: ${err instanceof Error ? err.message : String(err)}`)
+        if (!stopped) share.log(`agents.list failed: ${err instanceof Error ? err.message : String(err)}`)
         return null
       }
     }
@@ -1289,7 +1298,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
           (err.code === 'capability_denied' || err.code === 'consent_required' || err.code === 'not_permitted')) {
           historyRows.clear()
         }
-        orca.log(`agent.listSessions failed: ${err instanceof Error ? err.message : String(err)}`)
+        share.log(`agent.listSessions failed: ${err instanceof Error ? err.message : String(err)}`)
       } finally {
         clearTimeout(timeout)
         if (historyRequest === request) historyRequest = null
@@ -1423,7 +1432,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       })
     },
     log: (msg) => {
-      if (!stopped) orca.log(msg)
+      if (!stopped) share.log(msg)
     }
   })
   function flushHistoricalCache(force = false, allowWhenStopped = false): Promise<void> {
@@ -1609,7 +1618,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       await publishSnapshot(true)
     } catch (err) {
       if (!stopped) {
-        orca.log(`background backfill failed: ${err instanceof Error ? err.message : String(err)}`)
+        share.log(`background backfill failed: ${err instanceof Error ? err.message : String(err)}`)
       }
     } finally {
       if (gen === backfillGeneration) {
@@ -1650,7 +1659,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       return snap
     } catch (err) {
       if (!stopped) {
-        orca.log(`startup hot scan failed: ${err instanceof Error ? err.message : String(err)}`)
+        share.log(`startup hot scan failed: ${err instanceof Error ? err.message : String(err)}`)
       }
       return latestSnapshot
     } finally {
@@ -1886,6 +1895,36 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
+  function buildLocalAllTime(archive: AllTimeArchiveV1): AllTimeStatsPayload {
+    const recentSessions = lastScannedSessions.length > 0 ? lastScannedSessions : scanner.getSessions()
+    const focusedLabel =
+      runtime.focusedProject && runtime.focusedName && runtime.focusedProject !== runtime.focusedName
+        ? `${runtime.focusedProject} / ${runtime.focusedName}`
+        : runtime.focusedProject || runtime.focusedName || null
+    return buildAllTimeStatsPayload({
+      archive,
+      recentSessions: toAllTimeSessionInputs(recentSessions),
+      pricing,
+      enabledAgents: ALL_AGENTS.filter((a) => !disabledAgents.has(a)),
+      focusedProjectKey: focusedLabel ? focusedLabel.toLowerCase() : null,
+      now: Date.now()
+    })
+  }
+
+  /** Prints this machine's own dashboard for paired computers, even while the panel shows another host. */
+  function shareDashboard(): void {
+    if (stopped || !shareWithPaired || !phase1Done || !latestSnapshot) return
+    try {
+      const now = Date.now()
+      if (allTimeArchive && (!sharedAllTime || now - sharedAllTime.at >= SHARE_ALL_TIME_REFRESH_MS)) {
+        sharedAllTime = { at: now, payload: buildLocalAllTime(allTimeArchive) }
+      }
+      share.publish({ snapshot: latestSnapshot, allTime: sharedAllTime?.payload ?? null }, now)
+    } catch (err) {
+      share.log(`sharing with paired computers failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   // Daily background roll-up, only once the user has opened All-time and an archive exists.
   // Checked hourly because Orca often stays open across days.
   const runScheduledFreeze = (): void => {
@@ -1902,11 +1941,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   // Register Panel RPC handlers
   disposables.push(
     orca.panels.handle('dashboard.get', async (input) => {
-      if (input?.direct) return await getLocalDashboard(input)
       if (remoteHost.isRemote) {
         applyRequestedLocale(input?.locale)
         if (input?.forceScan) void refreshHostOptions().catch(() => {})
-        if (input?.forceScan || !remoteHost.current) await remoteHost.refresh(Boolean(input?.forceScan))
+        if (input?.forceScan || !remoteHost.current) await remoteHost.refresh()
         return getViewSnapshot()
       }
       if (input?.forceScan) void refreshHostOptions().catch(() => {})
@@ -1938,7 +1976,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   async function getLocalDashboard(input?: {
     forceScan?: boolean
     locale?: string
-    direct?: boolean
   }): Promise<DashboardSnapshot> {
     if (stopped) return latestSnapshot ?? buildSnapshotFromCurrentState()
     applyRequestedLocale(input?.locale)
@@ -2000,7 +2037,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       if (!sessionKey || sessionKey.length > 512) {
         return { generatedAt: now, agent: null }
       }
-      if (remoteHost.isRemote && !input?.direct) return await remoteHost.pollLiveAgent(sessionKey)
+      if (remoteHost.isRemote) return remoteHost.pollLiveAgent(sessionKey)
       if (!phase1Done && phase1Promise) await phase1Promise
       if (stopped) return { generatedAt: now, agent: null }
       scanner.refreshJournal(now, 800)
@@ -2037,11 +2074,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   )
 
   disposables.push(
-    orca.panels.handle('pricing.refresh', async (input) => {
-      if (remoteHost.isRemote && !input?.direct) {
-        const status = await remoteHost.request('pricing.refresh', {}, true)
+    orca.panels.handle('pricing.refresh', async () => {
+      if (remoteHost.isRemote) {
         await remoteHost.refresh()
-        return status
+        return getViewSnapshot().pricing
       }
       await Promise.allSettled([syncPricingAndPersist(), refreshQuotasAndPersist(true)])
       await computeAndPublish(false, { hotOnly: phase2Running })
@@ -2050,11 +2086,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   )
 
   disposables.push(
-    orca.panels.handle('quotas.refresh', async (input) => {
-      if (remoteHost.isRemote && !input?.direct) {
-        const fresh = await remoteHost.request('quotas.refresh', {}, true)
+    orca.panels.handle('quotas.refresh', async () => {
+      if (remoteHost.isRemote) {
+        // The host refreshes its own quotas; this reads the latest it shared.
         await remoteHost.refresh()
-        return fresh
+        const shared = remoteHost.current?.quotas
+        if (!shared) throw new Error(remoteHost.getState().errorDetail ?? 'The host shared no quotas')
+        return shared
       }
       await refreshQuotasAndPersist(true)
       const snap = await computeAndPublish(false, { hotOnly: phase2Running })
@@ -2069,25 +2107,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   disposables.push(
     orca.panels.handle('stats.allTime', async (input) => {
-      if (remoteHost.isRemote && !input?.direct) {
-        return await remoteHost.request('stats.allTime', { forceFreeze: Boolean(input?.forceFreeze) }, true)
+      if (remoteHost.isRemote) {
+        await remoteHost.refresh()
+        if (!remoteHost.allTime) throw new Error('The host shared no all-time statistics')
+        return sanitizeJsonValue(remoteHost.allTime)
       }
       const archive = await ensureAllTimeArchive(Boolean(input?.forceFreeze))
-      const recentSessions = lastScannedSessions.length > 0 ? lastScannedSessions : scanner.getSessions()
-      const enabledAgents = ALL_AGENTS.filter((a) => !disabledAgents.has(a))
-      const focusedLabel =
-        runtime.focusedProject && runtime.focusedName && runtime.focusedProject !== runtime.focusedName
-          ? `${runtime.focusedProject} / ${runtime.focusedName}`
-          : runtime.focusedProject || runtime.focusedName || null
-      const payload = buildAllTimeStatsPayload({
-        archive,
-        recentSessions: toAllTimeSessionInputs(recentSessions),
-        pricing,
-        enabledAgents,
-        focusedProjectKey: focusedLabel ? focusedLabel.toLowerCase() : null,
-        now: Date.now()
-      })
-      return sanitizeJsonValue(payload)
+      return sanitizeJsonValue(buildLocalAllTime(archive))
     })
   )
 
@@ -2155,7 +2181,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     orca.commands.register('tokenPulse.refresh', async () => {
       let snap: DashboardSnapshot
       if (remoteHost.isRemote) {
-        await remoteHost.refresh(true)
+        await remoteHost.refresh()
         const state = remoteHost.getState()
         if (state.status === 'error' || !remoteHost.current) {
           return formatHostNotice(state, getMessages(currentLocale)) ?? 'Token Meter: remote host unavailable'
@@ -2323,7 +2349,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     try {
       buildSnapshotFromCurrentState()
     } catch (err) {
-      orca.log(`initial cached snapshot build failed: ${err instanceof Error ? err.message : String(err)}`)
+      share.log(`initial cached snapshot build failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -2360,6 +2386,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (allTimeFreezeStartupTimer) {
       clearTimeout(allTimeFreezeStartupTimer)
       allTimeFreezeStartupTimer = null
+    }
+    if (shareTimer) {
+      clearInterval(shareTimer)
+      shareTimer = null
     }
     if (remotePollTimer) {
       clearInterval(remotePollTimer)
@@ -2414,12 +2444,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   hostOptionsTimer = setInterval(() => {
     void refreshHostOptions().catch(() => {})
   }, HOST_OPTIONS_REFRESH_MS)
+  shareTimer = setInterval(shareDashboard, SHARE_INTERVAL_MS)
   remotePollTimer = setInterval(() => void remoteHost.refresh(), REMOTE_POLL_INTERVAL_MS)
   // Launch non-blocking two-phase startup (Phase 1 hot pass -> Phase 2 time-sliced 65-day backfill)
   initialWorkspacesReady = new Promise<void>((resolve) => {
     resolveInitialWorkspaces = resolve
   })
   phase1Promise = runStartupPhase1()
+  void phase1Promise.then(shareDashboard)
   refreshBotOwnershipInBackground(true)
 
   if (pricing.needsSync(pricingSyncHours)) {
