@@ -2,7 +2,7 @@
 
 All notable changes to Token Meter are documented in this file. Versions up to 0.3.0 were released as Token Pulse by Wilson Liu.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-24
 
 ### Added
 
