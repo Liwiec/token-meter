@@ -21,7 +21,7 @@ import {
   shouldRunScheduledFreeze,
   type AllTimeSessionInput
 } from './all-time-archive'
-import { renderDashboardShellHtml, renderTokenHeatmapHtml } from './panel/app'
+import { renderDashboardShellHtml, renderTokenHeatmapHtml, renderTrendChartHtml } from './panel/app'
 import { getMessages } from './panel/i18n'
 import { createEmptySessionState, type SessionTranscriptState } from './parsers'
 import { baseModelLabel, PricingEngine } from './pricing'
@@ -391,8 +391,38 @@ describe('Month heatmap', () => {
       }
     })
     const html = renderTokenHeatmapHtml(buckets, getMessages('en'))
-    assert.match(html, /grid-column-start:5"[^>]*>11\/27</)
-    assert.deepEqual([...html.matchAll(/tp-heat-cell tp-heat-(\d)/g)].map((m) => Number(m[1])), [4, 0, 1, 2, 3])
-    assert.match(html, />12\/1</)
+    assert.match(html, /tp-heat-week">11\/27<\/div><div class="tp-heat-cell" style="grid-column-start:6"/)
+    assert.match(html, /tp-heat-week">11\/30</, 'Every Monday starts a labelled row')
+    const dots = [...html.matchAll(/tp-heat-dot tp-heat-(\d)" style="width:([\d.]+)px/g)]
+    assert.deepEqual(dots.map((m) => Number(m[1])), [4, 0, 1, 2, 3])
+    assert.deepEqual(dots.map((m) => Number(m[2])), [28, 4, 5, 5, 5])
+  })
+})
+
+describe('Week trend', () => {
+  const week = (rows: [number, number][]): TimeBucket[] =>
+    rows.map(([claude, codex], i) => ({
+      key: String(i),
+      label: `12/${i + 1}`,
+      startMs: i,
+      endMs: i + 1,
+      totalTokens: claude + codex,
+      costUsd: 0,
+      byAgent: { claude, codex, antigravity: 0, gemini: 0 }
+    }))
+
+  it('draws one curve per used agent and one total bar per used day', () => {
+    const html = renderTrendChartHtml(week([[0, 0], [3e6, 1e6], [0, 2e6], [4e6, 0]]), getMessages('en'))
+    assert.equal(html.match(/class="tp-trend-line"/g)?.length, 2)
+    const heights = [...html.matchAll(/tp-trend-total"[^>]* height="([\d.]+)"/g)].map((m) => Number(m[1]))
+    assert.deepEqual(heights, [116, 58, 116])
+    const ticks = [...html.matchAll(/top:[\d.]+px">([^<]+)</g)].map((m) => m[1])
+    assert.deepEqual(ticks, ['1M', '2M', '3M', '4M'])
+    assert.doesNotMatch(html, /NaN|Infinity/)
+  })
+
+  it('stays valid without any usage', () => {
+    const html = renderTrendChartHtml(week([[0, 0], [0, 0]]), getMessages('en'))
+    assert.doesNotMatch(html, /NaN|Infinity|tp-trend-line/)
   })
 })

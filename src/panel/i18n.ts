@@ -83,6 +83,7 @@ export interface UiMessages {
   chartWeekHeader: string
   chartMonthHeader: string
   /** Monday first. */
+  chartDayTotal: string
   heatmapWeekdays: readonly string[]
   heatmapLess: string
   heatmapMore: string
@@ -262,6 +263,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartHourHeader: '今日各小時分佈（00:00–24:00）',
     chartWeekHeader: '近 7 天分佈趨勢',
     chartMonthHeader: '近 30 天 Token 熱力圖',
+    chartDayTotal: '當日合計',
     heatmapWeekdays: ['一', '二', '三', '四', '五', '六', '日'],
     heatmapLess: '少',
     heatmapMore: '多',
@@ -451,6 +453,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartHourHeader: '今日各小时分布（00:00–24:00）',
     chartWeekHeader: '近 7 天分布趋势',
     chartMonthHeader: '近 30 天 Token 热力图',
+    chartDayTotal: '当日合计',
     heatmapWeekdays: ['一', '二', '三', '四', '五', '六', '日'],
     heatmapLess: '少',
     heatmapMore: '多',
@@ -640,6 +643,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartHourHeader: 'TODAY BY HOUR (00:00–24:00)',
     chartWeekHeader: 'LAST 7 DAYS',
     chartMonthHeader: 'TOKENS PER DAY, LAST 30 DAYS',
+    chartDayTotal: 'Day total',
     heatmapWeekdays: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
     heatmapLess: 'Less',
     heatmapMore: 'More',
@@ -829,6 +833,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartHourHeader: '時間帯別推移（00:00–24:00）',
     chartWeekHeader: '過去7日間の推移',
     chartMonthHeader: '過去30日間のトークン量',
+    chartDayTotal: '1日合計',
     heatmapWeekdays: ['月', '火', '水', '木', '金', '土', '日'],
     heatmapLess: '少',
     heatmapMore: '多',
@@ -1018,6 +1023,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartHourHeader: '시간대별 분포 (00:00–24:00)',
     chartWeekHeader: '최근 7일 추이',
     chartMonthHeader: '최근 30일 토큰 사용량',
+    chartDayTotal: '일일 합계',
     heatmapWeekdays: ['월', '화', '수', '목', '금', '토', '일'],
     heatmapLess: '적음',
     heatmapMore: '많음',
@@ -1207,6 +1213,7 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartHourHeader: 'DNES PO HODINÁCH (00:00–24:00)',
     chartWeekHeader: 'POSLEDNÍCH 7 DNÍ',
     chartMonthHeader: 'TOKENY ZA DEN, 30 DNÍ',
+    chartDayTotal: 'Celkem za den',
     heatmapWeekdays: ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'],
     heatmapLess: 'Méně',
     heatmapMore: 'Více',

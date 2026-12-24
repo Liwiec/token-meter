@@ -1049,29 +1049,38 @@ export function renderLiveAgentDetailHtml(
 }
 
 /**
- * Calendar of daily buckets, Monday first. Days with usage are split into four equally sized
- * groups by rank, because one heavy day would leave every other day the same pale shade.
+ * Calendar of daily buckets, Monday first, one dot per day. The diameter follows the cube root of
+ * the tokens and the shade follows the rank (four equal groups), so ordinary days stay readable and
+ * apart when one day is very heavy.
  */
 export function renderTokenHeatmapHtml(buckets: TimeBucket[], msg: UiMessages): string {
   const used = buckets.map((b) => b.totalTokens).filter((t) => t > 0)
+  const max = Math.max(...used, 1)
   const levelOf = (tokens: number): number =>
     tokens > 0 ? Math.ceil((used.filter((t) => t <= tokens).length / used.length) * 4) : 0
+  const sizeOf = (tokens: number): number =>
+    tokens > 0 ? Math.max(5, HEAT_DOT_MAX_PX * Math.cbrt(tokens / max)) : 4
   const offset = buckets.length > 0 ? (new Date(buckets[0].startMs).getDay() + 6) % 7 : 0
 
   const cells = buckets.map((b, i) => {
-    const day = new Date(b.startMs).getDate()
-    const label = i === 0 || day === 1 ? b.label : String(day)
-    const column = i === 0 ? ` style="grid-column-start:${offset + 1}"` : ''
+    const weekLabel =
+      i === 0 || (i + offset) % 7 === 0 ? `<div class="tp-heat-week">${escapeHtml(b.label)}</div>` : ''
+    const column = i === 0 ? ` style="grid-column-start:${offset + 2}"` : ''
     const today = i === buckets.length - 1 ? ' tp-heat-today' : ''
-    return `<div class="tp-heat-cell tp-heat-${levelOf(b.totalTokens)}${today}"${column} title="${bucketTooltip(b, msg)}">${label}</div>`
+    const size = sizeOf(b.totalTokens).toFixed(1)
+    return `${weekLabel}<div class="tp-heat-cell${today}"${column} title="${bucketTooltip(b, msg)}"><i class="tp-heat-dot tp-heat-${levelOf(b.totalTokens)}" style="width:${size}px;height:${size}px"></i></div>`
   })
   const weekdays = msg.heatmapWeekdays.map((d) => `<div class="tp-heat-weekday">${escapeHtml(d)}</div>`)
-  return `<div class="tp-heat-grid">${weekdays.join('')}${cells.join('')}</div>`
+  return `<div class="tp-heat-grid"><div></div>${weekdays.join('')}${cells.join('')}</div>`
 }
 
+const HEAT_DOT_MAX_PX = 28
+
 function renderHeatmapLegendHtml(msg: UiMessages): string {
-  const swatches = [0, 1, 2, 3, 4].map((l) => `<i class="tp-heat-swatch tp-heat-${l}"></i>`).join('')
-  return `<div class="tp-chart-agent-legend" aria-hidden="true"><span>${escapeHtml(msg.heatmapLess)}</span>${swatches}<span>${escapeHtml(msg.heatmapMore)}</span></div>`
+  const dots = [4, 6, 8, 10, 12]
+    .map((size, l) => `<i class="tp-heat-dot tp-heat-${l}" style="width:${size}px;height:${size}px"></i>`)
+    .join('')
+  return `<div class="tp-chart-agent-legend" aria-hidden="true"><span>${escapeHtml(msg.heatmapLess)}</span>${dots}<span>${escapeHtml(msg.heatmapMore)}</span></div>`
 }
 
 function bucketTooltip(b: TimeBucket, msg: UiMessages): string {
@@ -1083,6 +1092,94 @@ function bucketTooltip(b: TimeBucket, msg: UiMessages): string {
 }
 
 const CHART_AGENT_ORDER: readonly AgentKind[] = ['claude', 'codex', 'antigravity', 'gemini']
+
+/** Smooth path through the points that never rises above or dips below its neighbours. */
+function smoothPath(points: readonly (readonly [number, number])[]): string {
+  const slopes = points.slice(1).map(([x, y], i) => (y - points[i][1]) / (x - points[i][0]))
+  const tangents = points.map((_, i) => {
+    if (i === 0 || i === points.length - 1) return 0
+    const before = slopes[i - 1]
+    const after = slopes[i]
+    return before * after <= 0 ? 0 : (2 * before * after) / (before + after)
+  })
+  return points
+    .map(([x, y], i) => {
+      if (i === 0) return `M${x.toFixed(1)} ${y.toFixed(1)}`
+      const [px, py] = points[i - 1]
+      const third = (x - px) / 3
+      const c1 = `${(px + third).toFixed(1)} ${(py + tangents[i - 1] * third).toFixed(1)}`
+      const c2 = `${(x - third).toFixed(1)} ${(y - tangents[i] * third).toFixed(1)}`
+      return `C${c1} ${c2} ${x.toFixed(1)} ${y.toFixed(1)}`
+    })
+    .join('')
+}
+
+/** Round axis step that puts two to four grid lines below `max`. */
+function axisStep(max: number): number {
+  const base = 10 ** Math.floor(Math.log10(max))
+  const step = [0.2, 0.25, 0.5, 1].map((m) => m * base).find((s) => max / s < 5)
+  return step ?? 2 * base
+}
+
+/** One smooth area per agent over a narrow bar for the day's total, all on the same scale. */
+export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages): string {
+  const width = 320
+  const height = 124
+  const top = 6
+  const plotH = height - top - 2
+  const max = Math.max(...buckets.map((b) => b.totalTokens), 1)
+  const slotW = width / Math.max(buckets.length, 1)
+  const barW = 10
+  const xOf = (i: number): number => (i + 0.5) * slotW
+  const yOf = (tokens: number): number => top + plotH * (1 - tokens / max)
+  const baseY = yOf(0)
+
+  const ticks: number[] = []
+  if (max > 1) for (let t = axisStep(max); t <= max; t += axisStep(max)) ticks.push(t)
+  const line = (y: number, opacity: number): string =>
+    `<line x1="0" y1="${y.toFixed(1)}" x2="${width}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-opacity="${opacity}" vector-effect="non-scaling-stroke"/>`
+  const bars = buckets
+    .filter((b) => b.totalTokens > 0)
+    .map((b) => {
+      const y = yOf(b.totalTokens)
+      const x = xOf(buckets.indexOf(b)) - barW / 2
+      return `<rect class="tp-trend-total" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW}" height="${(baseY - y).toFixed(1)}" rx="2"/>`
+    })
+  const curves = CHART_AGENT_ORDER.filter((ak) => buckets.some((b) => b.byAgent[ak] > 0)).map((ak) => {
+    const points = buckets.map((b, i) => [xOf(i), yOf(b.byAgent[ak])] as const)
+    const path = smoothPath(points)
+    const color = AGENT_COLORS[ak]
+    const dots = points.map(([x, y]) => `M${x.toFixed(1)} ${y.toFixed(1)}h0`).join('')
+    return `<path d="${path}L${points[points.length - 1][0].toFixed(1)} ${baseY}L${points[0][0].toFixed(1)} ${baseY}Z" fill="${color}" fill-opacity="0.14"/><path class="tp-trend-line" d="${path}" stroke="${color}"/><path class="tp-trend-dots" d="${dots}" stroke="${color}"/>`
+  })
+  const hits = buckets.map(
+    (b, i) =>
+      `<rect x="${(i * slotW).toFixed(1)}" y="0" width="${slotW.toFixed(1)}" height="${height}" fill="transparent"><title>${bucketTooltip(b, msg)}</title></rect>`
+  )
+  const tickLabels = ticks.map(
+    (t) => `<span style="top:${yOf(t).toFixed(1)}px">${escapeHtml(formatTokens(t).replace(/\.?0+(?=[KMB])/, ''))}</span>`
+  )
+
+  return `
+    <div class="tp-chart-wrap tp-trend">
+      <div class="tp-trend-axis">${tickLabels.join('')}</div>
+      <svg class="tp-trend-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
+        ${ticks.map((t) => line(yOf(t), 0.08)).join('')}${line(baseY, 0.2)}
+        ${bars.join('')}${curves.join('')}${hits.join('')}
+      </svg>
+      <div class="tp-trend-labels">
+        ${buckets.map((b) => `<span>${escapeHtml(b.label)}</span>`).join('')}
+      </div>
+    </div>
+  `
+}
+
+function renderTrendLegendHtml(buckets: TimeBucket[], msg: UiMessages): string {
+  const agents = CHART_AGENT_ORDER.filter((ak) => buckets.some((b) => b.byAgent[ak] > 0)).map(
+    (ak) => `<span><i class="tp-dot" style="background:${AGENT_COLORS[ak]}"></i>${escapeHtml(ak === 'antigravity' ? 'AGY' : msg.agentNames[ak])}</span>`
+  )
+  return `<div class="tp-chart-agent-legend" aria-hidden="true">${agents.join('')}<span><i class="tp-trend-total-key"></i>${escapeHtml(msg.chartDayTotal)}</span></div>`
+}
 
 export function renderStackedChartSvg(buckets: TimeBucket[], msg: UiMessages): string {
   const width = 320
@@ -1137,8 +1234,6 @@ export function renderStackedChartSvg(buckets: TimeBucket[], msg: UiMessages): s
   let axisLabels: string[] = []
   if (buckets.length === 24) {
     axisLabels = ['00:00', '06:00', '12:00', '18:00', '23:00']
-  } else if (buckets.length === 7) {
-    axisLabels = buckets.map((b) => b.label)
   } else if (buckets.length > 0) {
     const mid = Math.floor(buckets.length / 2)
     axisLabels = [buckets[0].label, buckets[mid].label, buckets[buckets.length - 1].label]
@@ -1808,13 +1903,19 @@ function renderPeriodView(
     </div>
   `
 
+  const [legendHtml, chartHtml] =
+    periodKey === 'month'
+      ? [renderHeatmapLegendHtml(msg), renderTokenHeatmapHtml(period.buckets, msg)]
+      : periodKey === 'week'
+        ? [renderTrendLegendHtml(period.buckets, msg), renderTrendChartHtml(period.buckets, msg)]
+        : [chartLegendHtml, renderStackedChartSvg(period.buckets, msg)]
   const chartCard = `
     <div class="tp-stats-chart-sec">
       <div class="tp-stats-chart-hdr">
         <div class="tp-kpi-label">${escapeHtml(chartHeader)}</div>
-        ${periodKey === 'month' ? renderHeatmapLegendHtml(msg) : chartLegendHtml}
+        ${legendHtml}
       </div>
-      ${periodKey === 'month' ? renderTokenHeatmapHtml(period.buckets, msg) : renderStackedChartSvg(period.buckets, msg)}
+      ${chartHtml}
     </div>
   `
 
