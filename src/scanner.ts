@@ -402,7 +402,7 @@ function compactTurnForCache(
 
 function buildCompactedTurnsForCache(
   st: SessionTranscriptState,
-  granularity: 'day' | '30m' = 'day'
+  granularity: 'hour' | '30m' = 'hour'
 ): CachedTurnSummary[] {
   const bucketMap = new Map<
     string,
@@ -423,15 +423,10 @@ function buildCompactedTurnsForCache(
     }
   >()
   let bucketIdx = 0
-  const keyPrefix = granularity === '30m' ? 's' : 'd'
+  const keyPrefix = granularity === '30m' ? 's' : 'h'
+  const slotMs = granularity === '30m' ? 1_800_000 : 3_600_000
   for (const t of st.turnsByKey.values()) {
-    let timeSlotKey: string
-    if (granularity === '30m') {
-      timeSlotKey = String(Math.floor(t.timestampMs / 1_800_000))
-    } else {
-      const d = new Date(t.timestampMs)
-      timeSlotKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
-    }
+    const timeSlotKey = String(Math.floor(t.timestampMs / slotMs))
     const hasCost = t.explicitCostUsd !== null && t.explicitCostUsd > 0 ? 1 : 0
     const hasDur = t.durationSec !== null && t.tps !== null && t.tps > 0 ? 1 : 0
     const bucketKey = `${timeSlotKey}:${t.model || ''}:${hasCost}:${hasDur}`
@@ -481,7 +476,7 @@ function buildCachedFileSummary(
   keepFullDetail: boolean,
   keepSessionMeta: boolean,
   subagentMetaByFile: Map<string, SubagentMetaStamp | null>,
-  compactionGranularity: 'day' | '30m' = 'day'
+  compactionGranularity: 'hour' | '30m' = 'hour'
 ): CachedFileSummary {
   const serializedTurns = keepFullDetail
     ? Array.from(st.turnsByKey.values()).map((t) =>
@@ -1246,6 +1241,11 @@ export class TranscriptScanner {
           this.dirtyHistoricalCache = true
           continue
         }
+        // Up to 0.6.1 a day's turns were merged into one, which lost their hours: read those files again.
+        if (Array.isArray(item.turns) && item.turns.some((t) => /^d\d+$/.test(t?.k))) {
+          this.dirtyHistoricalCache = true
+          continue
+        }
         const filePath = resolveCanonicalPathCached(rawFilePath, dirRealpathCache)
         if (seenHydratedPaths.has(filePath)) continue
         seenHydratedPaths.add(filePath)
@@ -1338,7 +1338,7 @@ export class TranscriptScanner {
             ) {
               continue
             }
-            if (/^(?:[ds]\d+$|d-|hr-)/.test(t.k)) sawSyntheticKey = true
+            if (/^(?:[dsh]\d+$|d-|hr-)/.test(t.k)) sawSyntheticKey = true
             const turnCount =
               typeof t.n === 'number' && Number.isFinite(t.n) && t.n > 1 ? Math.round(t.n) : undefined
             st.turnsByKey.set(t.k, {

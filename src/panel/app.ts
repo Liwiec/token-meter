@@ -1085,7 +1085,7 @@ export function renderTokenHeatmapHtml(buckets: TimeBucket[], msg: UiMessages): 
         escapeHtml(`${b.label} ${hour(row * 3)}-${hour(row * 3 + 3)}: ${formatTokens(tokens)} tok`)
       )
     )
-    const isMonday = new Date(b.startMs).getDay() === 1
+    const isMonday = new Date(`${b.key}T00:00:00Z`).getUTCDay() === 1
     const label = isMonday
       ? `<text x="${x + cell / 2}" y="${height - 2}" text-anchor="middle">${escapeHtml(b.label)}</text>`
       : ''
@@ -1815,11 +1815,10 @@ function renderSessionsView(
   }
 
   if (sessionsSort === 'newest') {
-    const startOfToday = new Date(nowMs)
-    startOfToday.setHours(0, 0, 0, 0)
-    const todayCutoffMs = startOfToday.getTime()
-    const todayItems = list.filter((s) => s.updatedAt >= todayCutoffMs)
-    const earlierItems = list.filter((s) => s.updatedAt < todayCutoffMs)
+    const dayOf = (ms: number): string => dayKeyOf(dateIn(snap.timeZone, ms))
+    const today = dayOf(nowMs)
+    const todayItems = list.filter((s) => dayOf(s.updatedAt) >= today)
+    const earlierItems = list.filter((s) => dayOf(s.updatedAt) < today)
 
     const groupsHtml: string[] = []
     if (todayItems.length > 0) {
@@ -1885,8 +1884,7 @@ function renderPeriodView(
   const archiveNoteHtml =
     periodKey === 'all' && allTimeStats && allTimeStats.archive.frozenBeforeMs > 0
       ? (() => {
-          const d = new Date(allTimeStats.archive.frozenBeforeMs)
-          const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+          const dateStr = dayKeyOf(dateIn(snap.timeZone, allTimeStats.archive.frozenBeforeMs))
           return `<div class="tp-kpi-meta">${escapeHtml(msg.allTimeArchiveNote(dateStr))}</div>`
         })()
       : ''
@@ -2346,8 +2344,16 @@ function renderLocalUsageCompactStrip(
   `
 }
 
-function formatLocalClockHm(ms: number): string {
-  const d = new Date(ms)
+/** A date whose local fields read as the time in `timeZone`, or in the system one without it. */
+function dateIn(timeZone: string | undefined, ms: number): Date {
+  return new Date(timeZone ? new Date(ms).toLocaleString('en-US', { timeZone }) : ms)
+}
+
+function dayKeyOf(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function formatLocalClockHm(d: Date): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
@@ -2361,16 +2367,13 @@ function synthesizeEmptyActivity5h(nowMs: number): LocalActivityBucket[] {
   }))
 }
 
-function synthesizeEmptyDaily7d(nowMs: number): LocalDailyBucket[] {
-  const today = new Date(nowMs)
+function synthesizeEmptyDaily7d(today: Date): LocalDailyBucket[] {
   today.setHours(0, 0, 0, 0)
   return Array.from({ length: 7 }, (_, i) => {
     const d = new Date(today)
     d.setDate(d.getDate() - (6 - i))
-    const mm = String(d.getMonth() + 1).padStart(2, '0')
-    const dd = String(d.getDate()).padStart(2, '0')
     return {
-      dayKey: `${d.getFullYear()}-${mm}-${dd}`,
+      dayKey: dayKeyOf(d),
       totalTokens: 0,
       costUsd: 0,
       turnCount: 0,
@@ -2424,15 +2427,16 @@ function renderLocalSparkbarsSvg(
 function renderLocalOnlyVisuals(
   local: QuotaProviderSnapshot['local'],
   msg: UiMessages,
-  nowMs: number
+  nowMs: number,
+  timeZone: string | undefined
 ): string {
   const activity = local.activity5h && local.activity5h.length > 0 ? local.activity5h : synthesizeEmptyActivity5h(nowMs)
-  const daily = local.daily7d && local.daily7d.length > 0 ? local.daily7d : synthesizeEmptyDaily7d(nowMs)
+  const daily = local.daily7d && local.daily7d.length > 0 ? local.daily7d : synthesizeEmptyDaily7d(dateIn(timeZone, nowMs))
   const mix = (local.modelMix7d ?? []).filter((item) => safeNonNegative(item.totalTokens) > 0 && safeNonNegative(item.pct) > 0)
 
   const activityBars = activity.map((item, i) => {
     const startMs = Number.isFinite(item.startMs) ? item.startMs : nowMs - (activity.length - i) * 30 * 60_000
-    const rangeLabel = `${formatLocalClockHm(startMs)}–${formatLocalClockHm(startMs + 30 * 60_000)}`
+    const rangeLabel = `${formatLocalClockHm(dateIn(timeZone, startMs))}–${formatLocalClockHm(dateIn(timeZone, startMs + 30 * 60_000))}`
     const tokens = safeNonNegative(item.totalTokens)
     const cost = safeNonNegative(item.costUsd)
     const turns = Math.round(safeNonNegative(item.turnCount))
@@ -2595,7 +2599,8 @@ function renderQuotaProviderCard(
   msg: UiMessages,
   nowMs: number,
   collapsedGroups: CollapsedGroups,
-  alertPercent?: number | null
+  alertPercent?: number | null,
+  timeZone?: string
 ): string {
   const localOnly =
     p.provider === 'antigravity' &&
@@ -2624,7 +2629,7 @@ function renderQuotaProviderCard(
   let bodyHtml = ''
   if (localOnly) {
     bodyHtml = `
-      ${renderLocalOnlyVisuals(p.local, msg, nowMs)}
+      ${renderLocalOnlyVisuals(p.local, msg, nowMs, timeZone)}
     `
   } else if (p.pools.length > 0) {
     bodyHtml = `
@@ -2784,7 +2789,7 @@ export function renderQuotasView(
   }
 
   const cardsHtml = quotas.providers
-    .map((p) => renderQuotaProviderCard(p, msg, nowMs, collapsedGroups, quotas.alertPercent))
+    .map((p) => renderQuotaProviderCard(p, msg, nowMs, collapsedGroups, quotas.alertPercent, snap.timeZone))
     .join('')
 
   return `

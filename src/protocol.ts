@@ -482,6 +482,8 @@ export interface HostViewState {
 
 export interface DashboardSnapshot {
   generatedAt: number
+  /** Time zone the usage is counted in when it is not the system one. */
+  timeZone?: string
   host?: HostViewState
   workspace: WorkspaceFocusInfo
   pricing: PricingStatus

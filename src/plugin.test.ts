@@ -6326,7 +6326,7 @@ try {
         'Half-read mid-slice file must never be cached with full sizeBytes'
       )
 
-      // Resuming without stop completes the file and caches all 12 turns compacted into 1 day-model summary turn (>7d)
+      // Resuming without stop completes the file and caches all 12 turns compacted into 1 hour-model summary turn (>7d)
       await abortScanner.scanAsync({ forceFullDiscovery: true, now, maxBytesPerSlice: 400 })
       const fullCache = abortScanner.consumeHistoricalCacheSnapshot(now)
       assert.ok(fullCache, 'Completed archived file must mark historical cache dirty')

@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { mockHost, mountWorker } from 'orca/testing'
+import type { OrcaWorkerApi } from 'orca/worker'
 import { buildDashboardSnapshot } from './aggregator'
 import {
   ALL_TIME_ARCHIVE_STORAGE_KEY,
@@ -453,4 +454,140 @@ describe('Week trend', () => {
     const html = renderTrendChartHtml(week([[0, 0], [0, 0]]), getMessages('en'))
     assert.doesNotMatch(html, /NaN|Infinity|tp-trend-line/)
   })
+
+  it('replaces day totals recorded in another time zone instead of comparing them', () => {
+    const now = new Date(2026, 11, 10, 12, 0, 0).getTime()
+    const archive = freezeArchiveEntries(null, [], new PricingEngine(), now)
+    const sessions = [makeSession('claude', 'a', archive.frozenBeforeMs + 3_600_000, 900, 100)]
+    const prev = { version: 1 as const, days: { '2026-11-19': { claude: 5000 } }, heldSinceMs: null }
+    assert.equal(checkDailyTotals(prev, archive, sessions, ['claude'], now + 86_400_000).ready, false)
+    const moved = checkDailyTotals(prev, archive, sessions, ['claude'], now + 86_400_000, 'Asia/Shanghai')
+    assert.equal(moved.ready, true)
+    assert.equal(moved.totals.days['2026-11-19'].claude, 1000)
+    assert.equal(parseDailyTotals(moved.totals).timeZone, 'Asia/Shanghai')
+  })
+
+  it('keeps the hours of old sessions in the cache and reads day-merged entries again', async () => {
+    const now = Date.now()
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'token-meter-hours-'))
+    try {
+      const dir = path.join(tmp, '.claude', 'projects', 'demo')
+      fs.mkdirSync(dir, { recursive: true })
+      const first = new Date(now - 12 * 86_400_000)
+      first.setHours(1, 10, 0, 0)
+      const times = [0, 5, 600].map((min) => first.getTime() + min * 60_000)
+      const file = path.join(dir, 'old.jsonl')
+      fs.writeFileSync(
+        file,
+        times
+          .map((ts, i) =>
+            JSON.stringify({
+              type: 'assistant',
+              sessionId: 'old',
+              cwd: tmp,
+              timestamp: new Date(ts).toISOString(),
+              message: { id: `m${i}`, model: 'claude-sonnet-4-6', usage: { input_tokens: 100, output_tokens: 0 } }
+            })
+          )
+          .join('\n') + '\n'
+      )
+      fs.utimesSync(file, new Date(times[2]), new Date(times[2]))
+      const scanner = new TranscriptScanner({ homeDir: tmp, orcaAppDirs: [] })
+      await scanner.scanAsync({ forceFullDiscovery: true, now })
+      const cache = scanner.consumeHistoricalCacheSnapshot(now)
+      assert.ok(cache)
+      const [entry] = Object.values(cache.files)
+      assert.deepEqual(
+        entry.turns.map((t) => [new Date(t.ts).getHours(), t.tot]),
+        [[1, 200], [11, 100]]
+      )
+
+      const cachedTurns = (keys: string): number => {
+        const copy = JSON.parse(JSON.stringify(cache))
+        for (const f of Object.values(copy.files) as { turns: { k: string }[] }[]) {
+          f.turns.forEach((t, i) => (t.k = `${keys}${i}`))
+        }
+        const next = new TranscriptScanner({ homeDir: tmp, orcaAppDirs: [] })
+        next.hydrateHistoricalCache(copy)
+        return next.scan({ now }).reduce((sum, st) => sum + st.turnsByKey.size, 0)
+      }
+      assert.equal(cachedTurns('h'), 2, 'Hour-merged entries are used as they are')
+      assert.equal(cachedTurns('d'), 3, 'Day-merged entries from 0.6.1 are read from the file again')
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('counts days in Beijing time when the setting asks for it, and in system time again after', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'token-meter-zone-'))
+    const dir = path.join(tmp, '.claude', 'projects', 'demo')
+    fs.mkdirSync(dir, { recursive: true })
+    const savedEnv = [process.env.TOKEN_PULSE_HOME_DIR, process.env.TOKEN_PULSE_ORCA_DATA_DIR]
+    const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    process.env.TOKEN_PULSE_HOME_DIR = tmp
+    process.env.TOKEN_PULSE_ORCA_DATA_DIR = tmp
+    workerModule.setWorktreePsRunnerForTests(async () => ({ ok: true, result: { worktrees: [] } }))
+    workerModule.setQuotaEngineOptionsForTests({ execCli: async () => ({ ok: false, error: 'skip' }) })
+    // Two days ago at 20:30 UTC, which is 04:30 of the next day in Beijing.
+    const turnTs = Math.floor(Date.now() / 86_400_000 - 2) * 86_400_000 + 20.5 * 3_600_000
+    const beijing = new Date(turnTs + 8 * 3_600_000).toISOString()
+    const local = new Date(turnTs)
+    const systemDay = [local.getFullYear(), local.getMonth() + 1, local.getDate()]
+      .map((n) => String(n).padStart(2, '0'))
+      .join('-')
+    const file = path.join(dir, 's.jsonl')
+    fs.writeFileSync(
+      file,
+      `${JSON.stringify({
+        type: 'assistant',
+        sessionId: 's',
+        cwd: tmp,
+        timestamp: new Date(turnTs).toISOString(),
+        message: { id: 'm1', model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, output_tokens: 0 } }
+      })}\n`
+    )
+    fs.utimesSync(file, new Date(turnTs), new Date(turnTs))
+    let api: OrcaWorkerApi | null = null
+    const host = mockHost({
+      settings: { timeZone: 'Asia/Shanghai' },
+      results: {
+        'workspace.list': () => ({ workspaces: [], truncated: false }),
+        'agents.list': () => ({ agents: [] }),
+        'agent.listSessions': () => ({ sessions: [], truncated: false }),
+        'statusBar.update': () => ({ ok: true })
+      }
+    })
+    const worker = await mountWorker(
+      { ...workerModule, default: (orca: OrcaWorkerApi) => workerModule.default((api = orca)) },
+      { host }
+    )
+    try {
+      const dayWithTokens = async (): Promise<{ zone?: string; key?: string }> => {
+        const deadline = Date.now() + 5000
+        for (;;) {
+          const snap = await worker.request('dashboard.get', { forceScan: true })
+          const hit = snap.periods.all.month.buckets.find((b: TimeBucket) => b.totalTokens > 0)
+          if (hit || Date.now() > deadline) return { zone: snap.timeZone, key: hit?.key }
+          await new Promise((r) => setTimeout(r, 20))
+        }
+      }
+      assert.deepEqual(await dayWithTokens(), { zone: 'Asia/Shanghai', key: beijing.slice(0, 10) })
+      assert.equal(new Date(turnTs).getHours(), 4)
+
+      await api!.settings.set('timeZone', 'system')
+      await new Promise((r) => setTimeout(r, 50))
+      assert.deepEqual(await dayWithTokens(), { zone: undefined, key: systemDay })
+    } finally {
+      await worker.deactivate()
+      process.env.TZ = systemZone
+      workerModule.setWorktreePsRunnerForTests(null)
+      workerModule.setQuotaEngineOptionsForTests(null)
+      for (const [i, key] of ['TOKEN_PULSE_HOME_DIR', 'TOKEN_PULSE_ORCA_DATA_DIR'].entries()) {
+        if (savedEnv[i] === undefined) delete process.env[key]
+        else process.env[key] = savedEnv[i]
+      }
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
 })

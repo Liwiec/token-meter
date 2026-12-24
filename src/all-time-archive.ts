@@ -395,6 +395,8 @@ export interface DailyTotalsV1 {
   days: Record<string, Partial<Record<AgentKind, number>>>
   /** When the freeze was first held back, or null while it is not. */
   heldSinceMs: number | null
+  /** Time zone of the dates when it is not the system one. */
+  timeZone?: string
 }
 
 export function parseDailyTotals(raw: unknown): DailyTotalsV1 {
@@ -402,7 +404,7 @@ export function parseDailyTotals(raw: unknown): DailyTotalsV1 {
   if (rec?.version !== 1 || !rec.days || typeof rec.days !== 'object') {
     return { version: 1, days: {}, heldSinceMs: null }
   }
-  return { version: 1, days: rec.days, heldSinceMs: rec.heldSinceMs ?? null }
+  return { version: 1, days: rec.days, heldSinceMs: rec.heldSinceMs ?? null, timeZone: rec.timeZone }
 }
 
 /** Totals of every complete local day in `[fromMs, toMs)`. */
@@ -426,14 +428,16 @@ function sumByDay(
 
 /**
  * Compares a complete scan with the totals recorded earlier. `ready` is false when a day about to
- * be frozen now has fewer tokens than before, which means the scan missed transcripts.
+ * be frozen now has fewer tokens than before, which means the scan missed transcripts. Totals
+ * recorded in another time zone have other day limits, so they are replaced instead.
  */
 export function checkDailyTotals(
   prev: DailyTotalsV1,
   archive: AllTimeArchiveV1 | null,
   sessions: readonly AllTimeSessionInput[],
   enabledAgents: readonly AgentKind[],
-  now = Date.now()
+  now = Date.now(),
+  timeZone?: string
 ): { ready: boolean; shrunk: string[]; totals: DailyTotalsV1 } {
   const today = startOfLocalDayMs(now)
   const keepFrom = today - DAILY_TOTALS_KEEP_DAYS * DAY_MS
@@ -444,7 +448,7 @@ export function checkDailyTotals(
   const keepFromKey = toLocalDateKey(keepFrom)
   const days = { ...scanned }
   const shrunk: string[] = []
-  for (const [dateKey, recorded] of Object.entries(prev.days)) {
+  for (const [dateKey, recorded] of Object.entries(prev.timeZone === timeZone ? prev.days : {})) {
     if (dateKey < keepFromKey) continue
     const merged = { ...days[dateKey] }
     for (const agent of ALL_AGENTS) {
@@ -462,7 +466,7 @@ export function checkDailyTotals(
 
   const heldSinceMs = shrunk.length > 0 ? (prev.heldSinceMs ?? now) : null
   const ready = heldSinceMs === null || now - heldSinceMs >= MAX_FREEZE_HOLD_DAYS * DAY_MS
-  return { ready, shrunk, totals: { version: 1, days, heldSinceMs: ready ? null : heldSinceMs } }
+  return { ready, shrunk, totals: { version: 1, days, heldSinceMs: ready ? null : heldSinceMs, ...(timeZone ? { timeZone } : {}) } }
 }
 
 /** Two slots used in alternate weeks, so one copy is always at least a week older than the other. */

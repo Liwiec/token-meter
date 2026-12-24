@@ -90,6 +90,8 @@ const HOT_PASS_WINDOW_MS = 24 * 3600_000
 const BACKFILL_PROGRESS_INTERVAL_MS = 1500
 const SCAN_YIELD_BUDGET_MS = 20
 const SCAN_SLICE_BYTES = 4 * 1024 * 1024
+/** Written back to TZ later, because deleting TZ does not bring the system zone back. */
+const SYSTEM_TZ = process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone
 /** Hard payload budget well below Orca's 256 KiB panel IPC limit. */
 export const MAX_PANEL_IPC_PAYLOAD_BYTES = 200 * 1024
 
@@ -869,6 +871,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let shareWithPaired = true
   const share = new SharePublisher((line) => orca.log(line))
   let sharedAllTime: { at: number; payload: AllTimeStatsPayload } | null = null
+  let timeZone: string | undefined
   let disabledAgents = new Set<AgentKind>()
   let pollTimer: ReturnType<typeof setInterval> | null = null
   let pricingTimer: ReturnType<typeof setInterval> | null = null
@@ -1011,6 +1014,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return kind !== null && disabledAgents.has(kind)
   }
 
+  /** Every date in the worker is counted in local time, and the worker is a process of its own. */
+  function setTimeZone(next: string | undefined): void {
+    if (next === timeZone) return
+    timeZone = next
+    process.env.TZ = next ?? SYSTEM_TZ
+    sharedAllTime = null
+  }
+
   async function loadSettings(): Promise<void> {
     try {
       const all = await orca.settings.get()
@@ -1032,6 +1043,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       }
       shareWithPaired = all.shareWithPairedComputers !== false
       if (!shareWithPaired) share.clear()
+      setTimeZone(all.timeZone === 'Asia/Shanghai' ? all.timeZone : undefined)
       const disabled = new Set<AgentKind>()
       for (const [agent, key] of AGENT_ENABLE_SETTING) {
         if (all[key] === false) disabled.add(agent)
@@ -1570,6 +1582,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       alertPercent: quotaAlertPercent
     }
     snap.disabledAgents = [...disabledAgents]
+    if (timeZone) snap.timeZone = timeZone
     const bounded = boundDashboardSnapshotForIpc(snap)
     latestSnapshot = bounded
     return bounded
@@ -1890,7 +1903,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         prevArchive,
         sessions,
         ALL_AGENTS.filter((a) => !disabledAgents.has(a)),
-        now
+        now,
+        timeZone
       )
       if (!stopped) {
         await orca.storage

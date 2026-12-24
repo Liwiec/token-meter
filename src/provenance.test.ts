@@ -1165,7 +1165,7 @@ describe('Usage Source Provenance Attribution (Option 2)', () => {
       manifest.capabilities.map((c) => c.kind),
       ['workspace:read', 'workspace:write', 'agent:read', 'history:read', 'storage:own', 'settings:own']
     )
-    assert.equal(manifest.contributes.settings.length, 9)
+    assert.equal(manifest.contributes.settings.length, 10)
     assert.equal(HISTORICAL_CACHE_STORAGE_KEY, 'historicalSessions.v7')
 
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-prov-v6v7-'))
@@ -1509,7 +1509,7 @@ describe('Usage Source Provenance Attribution (Option 2)', () => {
           updatedAtMs: archivedTs - i * 1000,
           latestModel: 'claude-sonnet-4-6',
           orcaObs: 1,
-          turns: [{ k: 'd0', ts: archivedTs - i * 1000, in: 1000, out: 200, tot: 1200 }]
+          turns: [{ k: 'h0', ts: archivedTs - i * 1000, in: 1000, out: 200, tot: 1200 }]
         }
       }
       // Today's unarchived observed Orca keys (newest-first in v7 payload)

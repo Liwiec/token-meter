@@ -2,6 +2,16 @@
 
 All notable changes to Token Meter are documented in this file. Versions up to 0.3.0 were released as Token Pulse by Wilson Liu.
 
+## [Unreleased]
+
+### Added
+
+- New setting **Time zone of the usage records**: count and show usage in Beijing time instead of system time.
+
+### Fixed
+
+- After a restart, sessions older than 7 days no longer have a whole day's usage placed at the hour of its last turn in the 30-day view. The history cache now merges turns by hour, not by day.
+
 ## [0.6.1] - 2026-12-24
 
 ### Changed

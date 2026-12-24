@@ -119,6 +119,15 @@
         "default": true
       },
       {
+        "key": "timeZone",
+        "title": "Time zone of the usage records",
+        "description": "Time zone in which days, hours and months are counted and shown. Months already frozen in All time keep the time zone they were frozen in.",
+        "type": "string",
+        "default": "system",
+        "enum": ["system", "Asia/Shanghai"],
+        "enumLabels": ["System time", "Beijing time"]
+      },
+      {
         "key": "enableClaude",
         "title": "Track Claude Code",
         "description": "When off, stops reading Claude Code transcripts and settings, clears its cached sessions, and hides it from the UI and Quotas. Shared Orca account list calls discard Claude Code data and are skipped once all quota providers are off.",
