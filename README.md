@@ -85,7 +85,7 @@ These compact sidebar captures show the full navigation set and the status-bar s
 | Quotas | ![Quotas](assets/user-quotas.png) |
 | Status bar | ![Status bar](assets/user-status-bar.png) |
 
-The larger listing screenshots in the manifest are captured directly from Orca at the directory's minimum image size. These compact captures document the narrow sidebar layouts users see in normal use.
+All screenshots, here and in the listing, are the plugin's own interface drawn with sample data.
 
 ## Data access and privacy
 

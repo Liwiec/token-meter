@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "token-pulse",
   "name": "Token Meter",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Real-time token usage, generation TPS, live model cost, and 5h/weekly quota gauges across Claude Code, Codex, Gemini, and Antigravity. Reads local agent transcripts and Orca metadata; sends only public pricing requests.",
   "author": {
     "name": "Liwiec",
@@ -19,6 +19,12 @@
     "alt": "Token Meter live token throughput dashboard"
   },
   "screenshots": [
+    {
+      "path": "assets/token-pulse-stats.png",
+      "alt": "Token Meter usage by hour, week and month",
+      "caption": "Usage today, over 7 days and over 30 days",
+      "theme": "dark"
+    },
     {
       "path": "assets/token-pulse-live.png",
       "alt": "Token Meter live model input and output rates",
