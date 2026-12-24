@@ -394,8 +394,10 @@ describe('Month heatmap', () => {
     assert.match(html, /tp-heat-week">11\/27<\/div><div class="tp-heat-cell" style="grid-column-start:6"/)
     assert.match(html, /tp-heat-week">11\/30</, 'Every Monday starts a labelled row')
     const dots = [...html.matchAll(/tp-heat-dot tp-heat-(\d)" style="width:([\d.]+)px/g)]
-    assert.deepEqual(dots.map((m) => Number(m[1])), [4, 0, 1, 2, 3])
-    assert.deepEqual(dots.map((m) => Number(m[2])), [28, 4, 5, 5, 5])
+    assert.deepEqual(dots.map((m) => Number(m[1])), [4, 1, 2, 3])
+    assert.deepEqual(dots.map((m) => Number(m[2])), [26, 8.2, 8.2, 8.3])
+    assert.equal(html.match(/tp-heat-cell/g)?.length, 5, 'A day without usage keeps its empty slot')
+    assert.match(html, /<b>900\.00M<\/b><small>11\/27</)
   })
 })
 
@@ -411,13 +413,13 @@ describe('Week trend', () => {
       byAgent: { claude, codex, antigravity: 0, gemini: 0 }
     }))
 
-  it('draws one curve per used agent and one total bar per used day', () => {
+  it('draws one curve per used agent and a bar for the total of each day', () => {
     const html = renderTrendChartHtml(week([[0, 0], [3e6, 1e6], [0, 2e6], [4e6, 0]]), getMessages('en'))
     assert.equal(html.match(/class="tp-trend-line"/g)?.length, 2)
     const heights = [...html.matchAll(/tp-trend-total"[^>]* height="([\d.]+)"/g)].map((m) => Number(m[1]))
-    assert.deepEqual(heights, [116, 58, 116])
+    assert.deepEqual(heights, [0, 28, 14, 28])
     const ticks = [...html.matchAll(/top:[\d.]+px">([^<]+)</g)].map((m) => m[1])
-    assert.deepEqual(ticks, ['1M', '2M', '3M', '4M'])
+    assert.deepEqual(ticks, ['0', '1M', '2M', '3M', '4M', 'Total'])
     assert.doesNotMatch(html, /NaN|Infinity/)
   })
 

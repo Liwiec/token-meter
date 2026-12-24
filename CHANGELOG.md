@@ -11,9 +11,8 @@ All notable changes to Token Meter are documented in this file. Versions up to 0
 
 ### Changed
 
-- The 30-day view shows a calendar of dots instead of a bar chart: the more tokens in a day, the larger and darker its dot.
-- The 7-day view shows one smooth curve per agent over a narrow bar for the total of each day.
-- Both views list the active days, the daily average and the heaviest day below the chart.
+- The 30-day view shows a calendar of dots instead of a bar chart: the more tokens in a day, the larger and darker its dot. The active days, the daily average and the heaviest day are listed next to it.
+- The 7-day view shows one smooth area per agent, with a strip of narrow bars for the total of each day below.
 - Usage by model no longer splits Antigravity models by reasoning level: `gemini-4-neon-high` and `-medium` both count as `gemini-4-neon`. Live and Sessions still show the level.
 
 ### Added
