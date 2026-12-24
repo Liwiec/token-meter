@@ -203,6 +203,8 @@ export interface TimeBucket extends CostAvailabilityFlags {
   totalTokens: number
   costUsd: number
   byAgent: Record<AgentKind, number>
+  /** Tokens per 3 hours of the local day, from midnight. Only the 30-day view has it. */
+  slots?: number[]
 }
 
 export interface AgentSummaryRow {

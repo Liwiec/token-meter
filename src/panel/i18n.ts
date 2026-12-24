@@ -82,12 +82,10 @@ export interface UiMessages {
   chartHourHeader: string
   chartWeekHeader: string
   chartMonthHeader: string
-  /** Monday first. */
   chartDayTotal: string
   chartActiveDays: string
   chartDailyAverage: string
   chartPeakDay: string
-  heatmapWeekdays: readonly string[]
   heatmapLess: string
   heatmapMore: string
   chartAllHeader: string
@@ -270,7 +268,6 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartActiveDays: '活躍天數',
     chartDailyAverage: '日均',
     chartPeakDay: '最高一天',
-    heatmapWeekdays: ['一', '二', '三', '四', '五', '六', '日'],
     heatmapLess: '少',
     heatmapMore: '多',
     chartAllHeader: '全部歷史按月分佈趨勢',
@@ -463,7 +460,6 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartActiveDays: '活跃天数',
     chartDailyAverage: '日均',
     chartPeakDay: '最高一天',
-    heatmapWeekdays: ['一', '二', '三', '四', '五', '六', '日'],
     heatmapLess: '少',
     heatmapMore: '多',
     chartAllHeader: '全部历史按月分布趋势',
@@ -656,7 +652,6 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartActiveDays: 'Active days',
     chartDailyAverage: 'Daily average',
     chartPeakDay: 'Peak day',
-    heatmapWeekdays: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
     heatmapLess: 'Less',
     heatmapMore: 'More',
     chartAllHeader: 'ALL TIME BY MONTH',
@@ -849,7 +844,6 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartActiveDays: '利用日数',
     chartDailyAverage: '1日平均',
     chartPeakDay: '最多の日',
-    heatmapWeekdays: ['月', '火', '水', '木', '金', '土', '日'],
     heatmapLess: '少',
     heatmapMore: '多',
     chartAllHeader: '全期間の月別推移',
@@ -1042,7 +1036,6 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartActiveDays: '사용 일수',
     chartDailyAverage: '일평균',
     chartPeakDay: '최다 사용일',
-    heatmapWeekdays: ['월', '화', '수', '목', '금', '토', '일'],
     heatmapLess: '적음',
     heatmapMore: '많음',
     chartAllHeader: '전체 기간 월별 추이',
@@ -1235,7 +1228,6 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartActiveDays: 'Aktivní dny',
     chartDailyAverage: 'Denní průměr',
     chartPeakDay: 'Nejvyšší den',
-    heatmapWeekdays: ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'],
     heatmapLess: 'Méně',
     heatmapMore: 'Více',
     chartAllHeader: 'CELKEM PO MĚSÍCÍCH',

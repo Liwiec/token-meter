@@ -375,29 +375,48 @@ describe('Usage grouped by model, not by reasoning level', () => {
   })
 })
 
-describe('Month heatmap', () => {
-  it('places days under their weekday and shades them by rank', () => {
-    const tokens = [900_000_000, 0, 1_000, 2_000, 3_000]
-    const buckets = tokens.map((totalTokens, i): TimeBucket => {
-      const start = new Date(2026, 10, 27 + i) // 2026-11-27 is a Friday
-      return {
-        key: String(i),
-        label: `${start.getMonth() + 1}/${start.getDate()}`,
-        startMs: start.getTime(),
-        endMs: start.getTime() + 86_400_000,
-        totalTokens,
-        costUsd: 0,
-        byAgent: { claude: totalTokens, codex: 0, antigravity: 0, gemini: 0 }
-      }
-    })
-    const html = renderTokenHeatmapHtml(buckets, getMessages('en'))
-    assert.match(html, /tp-heat-week">11\/27<\/div><div class="tp-heat-cell" style="grid-column-start:6"/)
-    assert.match(html, /tp-heat-week">11\/30</, 'Every Monday starts a labelled row')
-    const dots = [...html.matchAll(/tp-heat-dot tp-heat-(\d)" style="width:([\d.]+)px/g)]
-    assert.deepEqual(dots.map((m) => Number(m[1])), [4, 1, 2, 3])
-    assert.deepEqual(dots.map((m) => Number(m[2])), [26, 8.2, 8.2, 8.3])
-    assert.equal(html.match(/tp-heat-cell/g)?.length, 5, 'A day without usage keeps its empty slot')
-    assert.match(html, /<b>900\.00M<\/b><small>11\/27</)
+describe('Month dot matrix', () => {
+  it('draws a column of 3-hour dots and a day total for each day', () => {
+    const now = new Date(2026, 11, 20, 23, 0, 0).getTime()
+    const session = createEmptySessionState('s1', 'claude', '/tmp/s1.jsonl')
+    const add = (day: number, hour: number, total: number): void => {
+      const timestampMs = new Date(2026, 11, day, hour, 30).getTime()
+      session.turnsByKey.set(String(timestampMs), {
+        timestampMs,
+        model: 'claude-opus-5-6',
+        input: total,
+        output: 0,
+        reasoning: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        total,
+        durationSec: null,
+        tps: null
+      })
+    }
+    add(14, 0, 8_000) // a Monday
+    add(14, 2, 8_000)
+    add(20, 22, 2_000)
+    const snap = buildDashboardSnapshot(
+      [session],
+      { byNativeId: new Map(), accountHomes: new Map() },
+      new PricingEngine(),
+      { focusedPath: null, focusedName: null, focusedBranch: null, liveAgents: [] },
+      now
+    )
+    const { week, month } = snap.periods.all
+    assert.deepEqual(month.buckets[23].slots, [16_000, 0, 0, 0, 0, 0, 0, 0])
+    assert.deepEqual(month.buckets[29].slots, [0, 0, 0, 0, 0, 0, 0, 2_000])
+    assert.equal(week.buckets[0].slots, undefined)
+
+    const html = renderTokenHeatmapHtml(month.buckets, getMessages('en'))
+    assert.equal(html.match(/<circle/g)?.length, 30 * 9)
+    assert.deepEqual(
+      [...html.matchAll(/r="([\d.]+)" class="tp-heat-([1-4])"/g)].map((m) => [m[1], m[2]]),
+      [['5.5', '4'], ['5.5', '4'], ['3.5', '2'], ['3.5', '2']]
+    )
+    assert.match(html, />12\/14 00:00-03:00: 16\.0K tok</)
+    assert.match(html, /text-anchor="middle">12\/14</)
   })
 })
 
@@ -413,13 +432,13 @@ describe('Week trend', () => {
       byAgent: { claude, codex, antigravity: 0, gemini: 0 }
     }))
 
-  it('draws one curve per used agent and a bar for the total of each day', () => {
+  it('draws one curve per used agent over a bar for the total of each day', () => {
     const html = renderTrendChartHtml(week([[0, 0], [3e6, 1e6], [0, 2e6], [4e6, 0]]), getMessages('en'))
     assert.equal(html.match(/class="tp-trend-line"/g)?.length, 2)
     const heights = [...html.matchAll(/tp-trend-total"[^>]* height="([\d.]+)"/g)].map((m) => Number(m[1]))
-    assert.deepEqual(heights, [0, 28, 14, 28])
+    assert.deepEqual(heights, [0, 134, 67, 134])
     const ticks = [...html.matchAll(/top:[\d.]+px">([^<]+)</g)].map((m) => m[1])
-    assert.deepEqual(ticks, ['0', '1M', '2M', '3M', '4M', 'Total'])
+    assert.deepEqual(ticks, ['0', '1M', '2M', '3M', '4M'])
     assert.doesNotMatch(html, /NaN|Infinity/)
   })
 

@@ -1588,6 +1588,7 @@ function aggregatePeriod(
           b.totalTokens += turn.total
           b.costUsd = +(b.costUsd + turnCost).toFixed(6)
           b.byAgent[agent] += turn.total
+          if (b.slots) b.slots[Math.floor(new Date(ts).getHours() / 3)] += turn.total
           if (turnCostUnavailable) bucketCostFlags[i].hasUnpriced = true
           else if (turn.total > 0) bucketCostFlags[i].hasPriced = true
           break
@@ -2102,7 +2103,7 @@ export function buildDashboardSnapshot(
   ) => {
     const dayBuckets = buildDayBuckets(now)
     const weekBuckets = buildMultiDayBuckets(now, 7)
-    const monthBuckets = buildMultiDayBuckets(now, 30)
+    const monthBuckets = buildMultiDayBuckets(now, 30).map((b) => ({ ...b, slots: new Array<number>(8).fill(0) }))
 
     const weekStart = weekBuckets[0].startMs
     const prevWeekStart = weekStart - 7 * 86_400_000
