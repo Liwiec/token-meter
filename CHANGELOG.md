@@ -2,6 +2,12 @@
 
 All notable changes to Token Meter are documented in this file. Versions up to 0.3.0 were released as Token Pulse by Wilson Liu.
 
+## [0.8.0] - 2026-12-24
+
+### Changed
+
+- The **All** view shows its months like the 7-day view: one smooth area per agent over a narrow bar for the total of each month. With a single month it keeps the stacked bar.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added

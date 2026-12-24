@@ -443,6 +443,17 @@ describe('Week trend', () => {
     assert.doesNotMatch(html, /NaN|Infinity/)
   })
 
+  it('labels only some of many months, the latest one included', () => {
+    const labels = (n: number): string[] => {
+      const rows = Array.from({ length: n }, (): [number, number] => [1e6, 0])
+      const html = renderTrendChartHtml(week(rows), getMessages('en'))
+      return [...html.matchAll(/translateX\(-?\d+%\)">([^<]+)</g)].map((m) => m[1])
+    }
+    assert.equal(labels(7).length, 7)
+    assert.deepEqual(labels(9), ['12/1', '12/3', '12/5', '12/7', '12/9'])
+    assert.deepEqual(labels(24), ['12/4', '12/9', '12/14', '12/19', '12/24'])
+  })
+
   it('sums up active days, the daily average and the heaviest day', () => {
     const html = renderChartFactsHtml(week([[0, 0], [3e6, 1e6], [0, 2e6]]), getMessages('en'))
     const values = [...html.matchAll(/<b>([^<]+)<\/b><small>([^<]+)|<b>([^<]+)/g)].map((m) => m[3] ?? `${m[1]} ${m[2]}`)

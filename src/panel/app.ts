@@ -1148,7 +1148,7 @@ function agentsByUsage(buckets: TimeBucket[]): AgentKind[] {
   return CHART_AGENT_ORDER.filter((ak) => total(ak) > 0).sort((a, b) => total(b) - total(a))
 }
 
-/** One smooth area per agent over a narrow bar for the total of each day, all on the same scale. */
+/** One smooth area per agent over a narrow bar for the total of each day or month, all on the same scale. */
 export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages): string {
   const width = 340
   const top = 6
@@ -1193,7 +1193,9 @@ export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages): st
     const text = formatTokens(t).replace(/\.?0+(?=[KMB])/, '')
     return `<span style="top:${yOf(t).toFixed(1)}px">${escapeHtml(text)}</span>`
   })
+  const labelEvery = buckets.length > 7 ? Math.ceil(buckets.length / 5) : 1 // the labels would overlap in a narrow sidebar
   const dayLabels = buckets.map((b, i) => {
+    if ((buckets.length - 1 - i) % labelEvery !== 0) return ''
     const shift = i === 0 ? 0 : i === buckets.length - 1 ? -100 : -50
     const left = shift === -50 ? (xOf(i) / width) * 100 : -shift
     return `<span style="left:${left.toFixed(1)}%;transform:translateX(${shift}%)">${escapeHtml(b.label)}</span>`
@@ -1959,7 +1961,7 @@ function renderPeriodView(
   const [legendHtml, chartHtml] =
     periodKey === 'month' && period.buckets.some((b) => b.slots)
       ? [renderHeatmapLegendHtml(msg), renderTokenHeatmapHtml(period.buckets, msg)]
-      : periodKey === 'week'
+      : periodKey === 'week' || (periodKey === 'all' && period.buckets.length > 1)
         ? [renderTrendLegendHtml(period.buckets, msg), renderTrendChartHtml(period.buckets, msg)]
         : [chartLegendHtml, renderStackedChartSvg(period.buckets, msg)]
   const chartCard = `
