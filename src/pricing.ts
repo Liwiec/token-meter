@@ -123,6 +123,11 @@ export function normalizeModelId(raw: string | null | undefined): string {
   return s
 }
 
+/** Antigravity appends the reasoning level to the model name; usage is grouped without it. */
+export function baseModelLabel(label: string): string {
+  return label.trim().replace(/-(?:minimal|low|medium|high|xhigh)$/i, '')
+}
+
 export function providerLabelForAgent(agent: AgentKind, model?: string | null): string {
   const m = (model || '').toLowerCase()
   if (m.includes('deepseek')) {

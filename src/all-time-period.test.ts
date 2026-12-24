@@ -21,9 +21,11 @@ import {
   shouldRunScheduledFreeze,
   type AllTimeSessionInput
 } from './all-time-archive'
-import { renderDashboardShellHtml } from './panel/app'
-import type { SessionTranscriptState } from './parsers'
-import { PricingEngine } from './pricing'
+import { renderDashboardShellHtml, renderTokenHeatmapHtml } from './panel/app'
+import { getMessages } from './panel/i18n'
+import { createEmptySessionState, type SessionTranscriptState } from './parsers'
+import { baseModelLabel, PricingEngine } from './pricing'
+import type { TimeBucket } from './protocol'
 import { TranscriptScanner } from './scanner'
 import * as workerModule from './worker'
 
@@ -319,5 +321,78 @@ describe('Frozen All-time archive & daily roll-up', () => {
       }
       fs.rmSync(tmp, { recursive: true, force: true })
     }
+  })
+})
+
+describe('Usage grouped by model, not by reasoning level', () => {
+  it('drops only a trailing reasoning level', () => {
+    assert.equal(baseModelLabel('gemini-4-neon-high'), 'gemini-4-neon')
+    assert.equal(baseModelLabel('gemini-4-argon-medium'), 'gemini-4-argon')
+    for (const id of ['gpt-5.1-codex-max', 'gpt-5-mini', 'claude-opus-5-5', 'gemini-3.5-flash-lite']) {
+      assert.equal(baseModelLabel(id), id)
+    }
+  })
+
+  it('merges levels in the period views and in the frozen archive', () => {
+    const now = new Date(2026, 11, 20, 12, 0, 0).getTime()
+    const pricing = new PricingEngine()
+    const sessions = ['high', 'medium', 'low'].map((level, i) => {
+      const s = createEmptySessionState(`s-${level}`, 'antigravity', `/tmp/${level}.jsonl`)
+      const model = `gemini-4-neon-${level}`
+      s.latestModel = model
+      for (const [k, ts] of [['new', now - 3_600_000], ['old', now - 40 * 86_400_000]] as const) {
+        s.turnsByKey.set(k, {
+          turnKey: k, timestampMs: ts, input: 100 * (i + 1), output: 0, reasoning: 0, cacheRead: 0,
+          cacheWrite: 0, total: 100 * (i + 1), durationSec: null, tps: null, model, explicitCostUsd: null
+        })
+      }
+      s.updatedAtMs = now
+      s.lastMtimeMs = now
+      return s
+    })
+    const snap = buildDashboardSnapshot(
+      sessions,
+      { byNativeId: new Map(), accountHomes: new Map() },
+      pricing,
+      { focusedPath: null, focusedName: null, focusedBranch: null, liveAgents: [] },
+      now
+    )
+    const rows = (list: readonly { modelLabel: string; tokens: { total: number } }[]) =>
+      list.map((r) => [r.modelLabel, r.tokens.total])
+    assert.deepEqual(rows(snap.periods.all.month.byModel ?? []), [['gemini-4-neon', 600]])
+    const agentRow = snap.periods.all.month.byAgent.find((r) => r.agent === 'antigravity')
+    assert.equal(agentRow?.topModel, 'gemini-4-neon')
+    assert.match(snap.sessions[0]?.modelLabel ?? '', /-(high|medium|low)$/, 'Sessions still show the level')
+
+    const inputs = sessions.map((state) => ({
+      ...makeSession('antigravity', state.sessionId, now, 0, 0),
+      state
+    }))
+    const archive = freezeArchiveEntries(null, inputs, pricing, now)
+    assert.equal(archive.entries.length, 3, 'The archive keeps the names it was given')
+    const all = buildAllTimeStatsPayload({ archive, recentSessions: inputs, pricing, now }).all
+    assert.deepEqual(rows(all.byModel ?? []), [['gemini-4-neon', 1200]])
+  })
+})
+
+describe('Month heatmap', () => {
+  it('places days under their weekday and shades them by rank', () => {
+    const tokens = [900_000_000, 0, 1_000, 2_000, 3_000]
+    const buckets = tokens.map((totalTokens, i): TimeBucket => {
+      const start = new Date(2026, 10, 27 + i) // 2026-11-27 is a Friday
+      return {
+        key: String(i),
+        label: `${start.getMonth() + 1}/${start.getDate()}`,
+        startMs: start.getTime(),
+        endMs: start.getTime() + 86_400_000,
+        totalTokens,
+        costUsd: 0,
+        byAgent: { claude: totalTokens, codex: 0, antigravity: 0, gemini: 0 }
+      }
+    })
+    const html = renderTokenHeatmapHtml(buckets, getMessages('en'))
+    assert.match(html, /grid-column-start:5"[^>]*>11\/27</)
+    assert.deepEqual([...html.matchAll(/tp-heat-cell tp-heat-(\d)/g)].map((m) => Number(m[1])), [4, 0, 1, 2, 3])
+    assert.match(html, />12\/1</)
   })
 })

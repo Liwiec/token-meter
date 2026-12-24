@@ -82,6 +82,10 @@ export interface UiMessages {
   chartHourHeader: string
   chartWeekHeader: string
   chartMonthHeader: string
+  /** Monday first. */
+  heatmapWeekdays: readonly string[]
+  heatmapLess: string
+  heatmapMore: string
   chartAllHeader: string
   byAgentHeader: string
   byModelHeader: string
@@ -257,7 +261,10 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     allWorkspacesFallback: '未聚焦特定 Worktree（顯示全部）',
     chartHourHeader: '今日各小時分佈（00:00–24:00）',
     chartWeekHeader: '近 7 天分佈趨勢',
-    chartMonthHeader: '近 30 天分佈趨勢',
+    chartMonthHeader: '近 30 天 Token 熱力圖',
+    heatmapWeekdays: ['一', '二', '三', '四', '五', '六', '日'],
+    heatmapLess: '少',
+    heatmapMore: '多',
     chartAllHeader: '全部歷史按月分佈趨勢',
     byAgentHeader: '各 Agent 消耗、費用與 TPS',
     byModelHeader: '各模型消耗、費用與 TPS',
@@ -443,7 +450,10 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     allWorkspacesFallback: '未聚焦特定 Worktree（显示全部）',
     chartHourHeader: '今日各小时分布（00:00–24:00）',
     chartWeekHeader: '近 7 天分布趋势',
-    chartMonthHeader: '近 30 天分布趋势',
+    chartMonthHeader: '近 30 天 Token 热力图',
+    heatmapWeekdays: ['一', '二', '三', '四', '五', '六', '日'],
+    heatmapLess: '少',
+    heatmapMore: '多',
     chartAllHeader: '全部历史按月分布趋势',
     byAgentHeader: '各 Agent 消耗、费用与 TPS',
     byModelHeader: '各模型消耗、费用与 TPS',
@@ -629,7 +639,10 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     allWorkspacesFallback: 'All workspaces',
     chartHourHeader: 'TODAY BY HOUR (00:00–24:00)',
     chartWeekHeader: 'LAST 7 DAYS',
-    chartMonthHeader: 'LAST 30 DAYS',
+    chartMonthHeader: 'TOKENS PER DAY, LAST 30 DAYS',
+    heatmapWeekdays: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
+    heatmapLess: 'Less',
+    heatmapMore: 'More',
     chartAllHeader: 'ALL TIME BY MONTH',
     byAgentHeader: 'BY AGENT · TOKENS, COST & TPS',
     byModelHeader: 'BY MODEL · TOKENS, COST & TPS',
@@ -815,7 +828,10 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     allWorkspacesFallback: 'すべてのワークスペース',
     chartHourHeader: '時間帯別推移（00:00–24:00）',
     chartWeekHeader: '過去7日間の推移',
-    chartMonthHeader: '過去30日間の推移',
+    chartMonthHeader: '過去30日間のトークン量',
+    heatmapWeekdays: ['月', '火', '水', '木', '金', '土', '日'],
+    heatmapLess: '少',
+    heatmapMore: '多',
     chartAllHeader: '全期間の月別推移',
     byAgentHeader: 'エージェント別内訳・費用・TPS',
     byModelHeader: 'モデル別内訳・費用・TPS',
@@ -1001,7 +1017,10 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     allWorkspacesFallback: '전체 워크스페이스',
     chartHourHeader: '시간대별 분포 (00:00–24:00)',
     chartWeekHeader: '최근 7일 추이',
-    chartMonthHeader: '최근 30일 추이',
+    chartMonthHeader: '최근 30일 토큰 사용량',
+    heatmapWeekdays: ['월', '화', '수', '목', '금', '토', '일'],
+    heatmapLess: '적음',
+    heatmapMore: '많음',
     chartAllHeader: '전체 기간 월별 추이',
     byAgentHeader: '에이전트별 토큰 · 비용 · TPS',
     byModelHeader: '모델별 토큰 · 비용 · TPS',
@@ -1187,7 +1206,10 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     allWorkspacesFallback: 'Všechny pracovní prostory',
     chartHourHeader: 'DNES PO HODINÁCH (00:00–24:00)',
     chartWeekHeader: 'POSLEDNÍCH 7 DNÍ',
-    chartMonthHeader: 'POSLEDNÍCH 30 DNÍ',
+    chartMonthHeader: 'TOKENY ZA DEN, 30 DNÍ',
+    heatmapWeekdays: ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'],
+    heatmapLess: 'Méně',
+    heatmapMore: 'Více',
     chartAllHeader: 'CELKEM PO MĚSÍCÍCH',
     byAgentHeader: 'PODLE AGENTA · TOKENY, NÁKLADY A TPS',
     byModelHeader: 'PODLE MODELU · TOKENY, NÁKLADY A TPS',

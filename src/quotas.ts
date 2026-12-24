@@ -1,6 +1,6 @@
 import { runOrcaJson } from './orca-cli'
 import type { SessionTranscriptState } from './parsers'
-import type { PricingEngine } from './pricing'
+import { baseModelLabel, type PricingEngine } from './pricing'
 import {
   applyCostAvailabilityFlags,
   type LocalActivityBucket,
@@ -785,7 +785,7 @@ export function computeLocalRollingUsage(
         addToWindow(target.window7d, providerFlags.window7d)
         seen7d = true
         if (t.total > 0) {
-          const model = (t.model || st.latestModel || 'unknown').trim() || 'unknown'
+          const model = baseModelLabel(t.model || st.latestModel || '') || 'unknown'
           providerModels.set(model, (providerModels.get(model) || 0) + t.total)
         }
       }

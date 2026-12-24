@@ -14,7 +14,7 @@ import {
   type TokenBreakdown
 } from './protocol'
 import type { SessionTranscriptState } from './parsers'
-import type { PricingEngine } from './pricing'
+import { baseModelLabel, type PricingEngine } from './pricing'
 
 export const ALL_TIME_ARCHIVE_STORAGE_KEY = 'allTimeArchive.v1'
 /**
@@ -763,14 +763,15 @@ function aggregateRollupEntries(
       addToGroup(ag, e)
       if (e.total > ag.topModelTokens) {
         ag.topModelTokens = e.total
-        ag.topModel = e.modelLabel
+        ag.topModel = baseModelLabel(e.modelLabel)
       }
     }
 
-    const mKey = `${e.agent}::${e.modelLabel}`
+    const modelLabel = baseModelLabel(e.modelLabel)
+    const mKey = `${e.agent}::${modelLabel}`
     let mGroup = perModel.get(mKey)
     if (!mGroup) {
-      mGroup = { ...makeGroup(), agent: e.agent, modelLabel: e.modelLabel, providerLabel: e.providerLabel }
+      mGroup = { ...makeGroup(), agent: e.agent, modelLabel, providerLabel: e.providerLabel }
       perModel.set(mKey, mGroup)
     }
     addToGroup(mGroup, e)

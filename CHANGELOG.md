@@ -8,6 +8,11 @@ All notable changes to Token Meter are documented in this file. Versions up to 0
 
 - All-time history is frozen only after the startup scan has read every transcript. Opening **All** right after a start or an update could freeze days that were not read yet, and their usage was lost from the archive.
 
+### Changed
+
+- The 30-day view shows a calendar heatmap of tokens per day instead of a bar chart.
+- Usage by model no longer splits Antigravity models by reasoning level: `gemini-4-neon-high` and `-medium` both count as `gemini-4-neon`. Live and Sessions still show the level.
+
 ### Added
 
 - The freeze is held back for up to 5 days when a day about to be frozen has fewer tokens than earlier scans recorded (daily totals are kept for 60 days).

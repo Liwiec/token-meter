@@ -5,6 +5,7 @@
   --tp-card: var(--orca-card, #141720);
   --tp-border: var(--orca-border, rgba(255, 255, 255, 0.08));
   --tp-accent: var(--orca-primary, #10b981);
+  --tp-heat: #2dd4bf;
   --tp-hover: rgba(255, 255, 255, 0.035);
   --tp-cost: #fbbf24;
   --tp-io-surface: var(--orca-background, #0d0f14);
@@ -85,6 +86,7 @@ html.light {
   --tp-card: var(--orca-card, rgba(15, 23, 42, 0.035));
   --tp-border: var(--orca-border, rgba(15, 23, 42, 0.1));
   --tp-accent: var(--orca-primary, #059669);
+  --tp-heat: #0f766e;
   --tp-hover: rgba(15, 23, 42, 0.04);
   --tp-cost: #b45309;
   --tp-io-surface: var(--orca-background, #f8fafc);
@@ -2561,6 +2563,44 @@ html.light .tp-provider-logo-google {
   font-size: 9.5px;
   color: var(--tp-muted);
   margin-top: 3px;
+}
+
+.tp-heat-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  margin-top: 6px;
+  font-family: var(--tp-font-mono);
+  font-size: 9.5px;
+  text-align: center;
+}
+
+.tp-heat-weekday {
+  color: var(--tp-muted);
+}
+
+.tp-heat-cell {
+  height: 20px;
+  line-height: 20px;
+  border-radius: 4px;
+}
+
+.tp-heat-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.tp-heat-0 { background: var(--tp-quota-track); color: var(--tp-muted); }
+.tp-heat-1 { background: color-mix(in srgb, var(--tp-heat) 25%, var(--tp-bg)); color: var(--tp-fg); }
+.tp-heat-2 { background: color-mix(in srgb, var(--tp-heat) 45%, var(--tp-bg)); color: var(--tp-fg); }
+.tp-heat-3 { background: color-mix(in srgb, var(--tp-heat) 70%, var(--tp-bg)); color: var(--tp-bg); }
+.tp-heat-4 { background: var(--tp-heat); color: var(--tp-bg); }
+
+html.light .tp-heat-3 { color: var(--tp-fg); }
+
+.tp-heat-today {
+  box-shadow: 0 0 0 1px var(--tp-fg);
 }
 
 /* 50/50 Token Mix & Source Mix Split Band */

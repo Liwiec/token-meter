@@ -1048,6 +1048,42 @@ export function renderLiveAgentDetailHtml(
   `
 }
 
+/**
+ * Calendar of daily buckets, Monday first. Days with usage are split into four equally sized
+ * groups by rank, because one heavy day would leave every other day the same pale shade.
+ */
+export function renderTokenHeatmapHtml(buckets: TimeBucket[], msg: UiMessages): string {
+  const used = buckets.map((b) => b.totalTokens).filter((t) => t > 0)
+  const levelOf = (tokens: number): number =>
+    tokens > 0 ? Math.ceil((used.filter((t) => t <= tokens).length / used.length) * 4) : 0
+  const offset = buckets.length > 0 ? (new Date(buckets[0].startMs).getDay() + 6) % 7 : 0
+
+  const cells = buckets.map((b, i) => {
+    const day = new Date(b.startMs).getDate()
+    const label = i === 0 || day === 1 ? b.label : String(day)
+    const column = i === 0 ? ` style="grid-column-start:${offset + 1}"` : ''
+    const today = i === buckets.length - 1 ? ' tp-heat-today' : ''
+    return `<div class="tp-heat-cell tp-heat-${levelOf(b.totalTokens)}${today}"${column} title="${bucketTooltip(b, msg)}">${label}</div>`
+  })
+  const weekdays = msg.heatmapWeekdays.map((d) => `<div class="tp-heat-weekday">${escapeHtml(d)}</div>`)
+  return `<div class="tp-heat-grid">${weekdays.join('')}${cells.join('')}</div>`
+}
+
+function renderHeatmapLegendHtml(msg: UiMessages): string {
+  const swatches = [0, 1, 2, 3, 4].map((l) => `<i class="tp-heat-swatch tp-heat-${l}"></i>`).join('')
+  return `<div class="tp-chart-agent-legend" aria-hidden="true"><span>${escapeHtml(msg.heatmapLess)}</span>${swatches}<span>${escapeHtml(msg.heatmapMore)}</span></div>`
+}
+
+function bucketTooltip(b: TimeBucket, msg: UiMessages): string {
+  const parts = [`${b.label}: ${formatTokens(b.totalTokens)} tok (${formatCostDisplay(b)})`]
+  for (const ak of CHART_AGENT_ORDER) {
+    if (b.byAgent[ak] > 0) parts.push(`${msg.agentNames[ak]}: ${formatTokens(b.byAgent[ak])}`)
+  }
+  return escapeHtml(parts.join(' · '))
+}
+
+const CHART_AGENT_ORDER: readonly AgentKind[] = ['claude', 'codex', 'antigravity', 'gemini']
+
 export function renderStackedChartSvg(buckets: TimeBucket[], msg: UiMessages): string {
   const width = 320
   const height = 112
@@ -1067,7 +1103,6 @@ export function renderStackedChartSvg(buckets: TimeBucket[], msg: UiMessages): s
     })
     .join('')
 
-  const agentStackOrder: readonly AgentKind[] = ['claude', 'codex', 'antigravity', 'gemini']
   const barsSvg: string[] = []
 
   for (let i = 0; i < buckets.length; i++) {
@@ -1075,15 +1110,7 @@ export function renderStackedChartSvg(buckets: TimeBucket[], msg: UiMessages): s
     const x = i * slotW + (slotW - barW) / 2
     let currentBottom = height - padBottom
 
-    const tooltipParts = [
-      `${b.label}: ${formatTokens(b.totalTokens)} tok (${formatCostDisplay(b)})`
-    ]
-    for (const ak of agentStackOrder) {
-      if (b.byAgent[ak] > 0) {
-        tooltipParts.push(`${msg.agentNames[ak]}: ${formatTokens(b.byAgent[ak])}`)
-      }
-    }
-    const tooltip = escapeHtml(tooltipParts.join(' · '))
+    const tooltip = bucketTooltip(b, msg)
 
     if (b.totalTokens <= 0) {
       barsSvg.push(
@@ -1093,7 +1120,7 @@ export function renderStackedChartSvg(buckets: TimeBucket[], msg: UiMessages): s
     }
 
     const groupRects: string[] = []
-    for (const ak of agentStackOrder) {
+    for (const ak of CHART_AGENT_ORDER) {
       const val = b.byAgent[ak]
       if (val <= 0) continue
       const segH = Math.max(1.5, (val / maxBucket) * usableH)
@@ -1785,9 +1812,9 @@ function renderPeriodView(
     <div class="tp-stats-chart-sec">
       <div class="tp-stats-chart-hdr">
         <div class="tp-kpi-label">${escapeHtml(chartHeader)}</div>
-        ${chartLegendHtml}
+        ${periodKey === 'month' ? renderHeatmapLegendHtml(msg) : chartLegendHtml}
       </div>
-      ${renderStackedChartSvg(period.buckets, msg)}
+      ${periodKey === 'month' ? renderTokenHeatmapHtml(period.buckets, msg) : renderStackedChartSvg(period.buckets, msg)}
     </div>
   `
 
