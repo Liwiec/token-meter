@@ -2,6 +2,17 @@
 
 All notable changes to Token Meter are documented in this file. Versions up to 0.3.0 were released as Token Pulse by Wilson Liu.
 
+## [Unreleased]
+
+### Fixed
+
+- All-time history is frozen only after the startup scan has read every transcript. Opening **All** right after a start or an update could freeze days that were not read yet, and their usage was lost from the archive.
+
+### Added
+
+- The freeze is held back for up to 5 days when a day about to be frozen has fewer tokens than earlier scans recorded (daily totals are kept for 60 days).
+- The archive is backed up once a week, before that week's first freeze; the last two copies are kept.
+
 ## [0.5.1] - 2026-12-22
 
 ### Fixed

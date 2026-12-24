@@ -1,18 +1,31 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, it } from 'node:test'
+import { mockHost, mountWorker } from 'orca/testing'
 import { buildDashboardSnapshot } from './aggregator'
 import {
+  ALL_TIME_ARCHIVE_STORAGE_KEY,
+  type AllTimeArchiveV1,
+  archiveBackupSlot,
   buildAllTimeStatsPayload,
+  checkDailyTotals,
   computeFreezeBoundaryMs,
+  DAILY_TOTALS_STORAGE_KEY,
   FREEZE_AGE_DAYS,
   freezeArchiveEntries,
+  MAX_FREEZE_HOLD_DAYS,
   parseAllTimeArchive,
+  parseDailyTotals,
   shouldRunScheduledFreeze,
   type AllTimeSessionInput
 } from './all-time-archive'
 import { renderDashboardShellHtml } from './panel/app'
 import type { SessionTranscriptState } from './parsers'
 import { PricingEngine } from './pricing'
+import { TranscriptScanner } from './scanner'
+import * as workerModule from './worker'
 
 function makeSession(
   agent: 'claude' | 'codex' | 'antigravity',
@@ -196,5 +209,115 @@ describe('Frozen All-time archive & daily roll-up', () => {
     assert.ok(frozenAtAgeDays !== null, 'Turn must be frozen while its transcript still exists')
     assert.ok(frozenAtAgeDays <= FREEZE_AGE_DAYS + 1, `Frozen at age ${frozenAtAgeDays}d`)
     assert.ok(FREEZE_AGE_DAYS + 7 < 30, 'Keeps at least a week of slack before the 30-day cleanup')
+    assert.ok(FREEZE_AGE_DAYS + MAX_FREEZE_HOLD_DAYS < 30, 'A held freeze still beats the cleanup')
+  })
+
+  it('holds the freeze when a day about to be frozen lost tokens, but not forever', () => {
+    const DAY = 86_400_000
+    const day1 = new Date(2026, 11, 10, 12, 0, 0).getTime()
+    const pricing = new PricingEngine()
+    const archive = freezeArchiveEntries(null, [], pricing, day1)
+    const turnTs = archive.frozenBeforeMs + 3_600_000 // frozen by the next day's roll-up
+    const full = [makeSession('claude', 'a', turnTs, 900, 100), makeSession('codex', 'b', turnTs, 400, 100)]
+    const partial = full.slice(0, 1)
+    const check = (prev: ReturnType<typeof parseDailyTotals>, sessions: AllTimeSessionInput[], now: number, agents = ['claude', 'codex'] as const) =>
+      checkDailyTotals(prev, archive, sessions, [...agents], now)
+
+    const first = check(parseDailyTotals(null), full, day1)
+    assert.equal(first.ready, true)
+    const held = check(first.totals, partial, day1 + DAY)
+    assert.equal(held.ready, false)
+    assert.deepEqual(held.shrunk, ['2026-11-19 codex'])
+    assert.equal(held.totals.days['2026-11-19'].codex, 500, 'The higher total stays on record')
+    assert.equal(check(held.totals, full, day1 + DAY).ready, true, 'A complete scan releases it')
+    assert.equal(check(held.totals, partial, day1 + (1 + MAX_FREEZE_HOLD_DAYS) * DAY).ready, true)
+    assert.equal(
+      checkDailyTotals(first.totals, archive, partial, ['claude'], day1 + DAY).ready,
+      true,
+      'An agent switched off in the settings does not hold the freeze'
+    )
+  })
+
+  it('worker freezes only after the startup backfill has read every transcript', async () => {
+    const DAY = 86_400_000
+    const now = Date.now()
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'token-meter-freeze-'))
+    const dir = path.join(tmp, '.claude', 'projects', 'demo')
+    fs.mkdirSync(dir, { recursive: true })
+    const turnTs = now - 25 * DAY
+    const file = path.join(dir, 'old.jsonl')
+    fs.writeFileSync(
+      file,
+      `${JSON.stringify({
+        type: 'assistant',
+        sessionId: 'old',
+        uuid: 'u1',
+        cwd: tmp,
+        timestamp: new Date(turnTs).toISOString(),
+        message: { id: 'm1', role: 'assistant', model: 'claude-sonnet-4-6', usage: { input_tokens: 1000, output_tokens: 234 } }
+      })}\n`
+    )
+    fs.utimesSync(file, new Date(turnTs), new Date(turnTs))
+    const before = freezeArchiveEntries(null, [], new PricingEngine(), now - 10 * DAY)
+
+    const savedEnv = [process.env.TOKEN_PULSE_HOME_DIR, process.env.TOKEN_PULSE_ORCA_DATA_DIR]
+    process.env.TOKEN_PULSE_HOME_DIR = tmp
+    process.env.TOKEN_PULSE_ORCA_DATA_DIR = tmp
+    workerModule.setWorktreePsRunnerForTests(async () => ({ ok: true, result: { worktrees: [] } }))
+    workerModule.setQuotaEngineOptionsForTests({ execCli: async () => ({ ok: false, error: 'skip' }) })
+    const origScan = TranscriptScanner.prototype.scanAsync
+    let release = (): void => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let backfillStarted = false
+    TranscriptScanner.prototype.scanAsync = async function (options = {}) {
+      if (options.minMtimeMs === undefined) {
+        backfillStarted = true
+        await gate
+      }
+      return origScan.call(this, options)
+    }
+    const until = async (done: () => boolean, what: string): Promise<void> => {
+      const deadline = Date.now() + 5000
+      while (!done()) {
+        if (Date.now() > deadline) throw new Error(`timed out: ${what}`)
+        await new Promise((r) => setTimeout(r, 10))
+      }
+    }
+    const host = mockHost({
+      storage: { [ALL_TIME_ARCHIVE_STORAGE_KEY]: JSON.parse(JSON.stringify(before)) },
+      results: {
+        'workspace.list': () => ({ workspaces: [], truncated: false }),
+        'agents.list': () => ({ agents: [] }),
+        'agent.listSessions': () => ({ sessions: [], truncated: false }),
+        'statusBar.update': () => ({ ok: true })
+      }
+    })
+    const stored = (): AllTimeArchiveV1 =>
+      host.data().storage[ALL_TIME_ARCHIVE_STORAGE_KEY] as unknown as AllTimeArchiveV1
+    const worker = await mountWorker(workerModule, { host })
+    try {
+      await until(() => backfillStarted, 'backfill start')
+      await worker.request('stats.allTime', {})
+      assert.equal(stored().frozenBeforeMs, before.frozenBeforeMs, 'Opening All mid-scan must not freeze')
+
+      release()
+      await until(() => stored().frozenBeforeMs > before.frozenBeforeMs, 'freeze after backfill')
+      assert.equal(stored().entries.reduce((sum, e) => sum + e.total, 0), 1234)
+      const { storage } = host.data()
+      assert.deepEqual((storage[archiveBackupSlot(now).key] as { archive?: unknown }).archive, before)
+      const recorded = parseDailyTotals(storage[DAILY_TOTALS_STORAGE_KEY])
+      assert.deepEqual(Object.values(recorded.days).map((d) => d.claude), [1234])
+    } finally {
+      release()
+      TranscriptScanner.prototype.scanAsync = origScan
+      await worker.deactivate()
+      workerModule.setWorktreePsRunnerForTests(null)
+      workerModule.setQuotaEngineOptionsForTests(null)
+      for (const [i, key] of ['TOKEN_PULSE_HOME_DIR', 'TOKEN_PULSE_ORCA_DATA_DIR'].entries()) {
+        if (savedEnv[i] === undefined) delete process.env[key]
+        else process.env[key] = savedEnv[i]
+      }
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

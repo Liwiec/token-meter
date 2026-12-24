@@ -63,6 +63,7 @@ declare module 'node:fs' {
     native(path: string): string
   }
   export function appendFileSync(path: string, data: string, encoding?: 'utf8'): void
+  export function utimesSync(path: string, atime: Date, mtime: Date): void
 
   const fsDefault: {
     existsSync: typeof existsSync
@@ -80,6 +81,7 @@ declare module 'node:fs' {
     createReadStream: typeof createReadStream
     realpathSync: typeof realpathSync
     appendFileSync: typeof appendFileSync
+    utimesSync: typeof utimesSync
   }
   export default fsDefault
 }

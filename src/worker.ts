@@ -16,11 +16,15 @@ import {
 } from './aggregator'
 import {
   ALL_TIME_ARCHIVE_STORAGE_KEY,
+  archiveBackupSlot,
   buildAllTimeStatsPayload,
+  checkDailyTotals,
+  DAILY_TOTALS_STORAGE_KEY,
   DEEP_SCAN_LOOKBACK_DAYS,
   freezeArchiveEntries,
   needsDeepScanForFreeze,
   parseAllTimeArchive,
+  parseDailyTotals,
   shouldRunScheduledFreeze,
   type AllTimeArchiveV1,
   type AllTimeSessionInput
@@ -870,7 +874,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let pricingTimer: ReturnType<typeof setInterval> | null = null
   let quotaTimer: ReturnType<typeof setInterval> | null = null
   let allTimeFreezeTimer: ReturnType<typeof setInterval> | null = null
-  let allTimeFreezeStartupTimer: ReturnType<typeof setTimeout> | null = null
   let followSoleHost = true
   let shareTimer: ReturnType<typeof setInterval> | null = null
   let remotePollTimer: ReturnType<typeof setInterval> | null = null
@@ -1553,6 +1556,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let phase2Running = false
   let phase2Promise: Promise<void> | null = null
   let backfillGeneration = 0
+  /** False until a scan has read every transcript; the freeze must not run on less. */
+  let fullScanDone = false
 
   function buildSnapshotFromCurrentState(now = Date.now()): DashboardSnapshot {
     scanner.recordObservedOrcaAgents(runtime.liveAgents, now)
@@ -1616,6 +1621,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       })
       if (stopped || gen !== backfillGeneration) return
       await publishSnapshot(true)
+      if (stopped || gen !== backfillGeneration) return
+      fullScanDone = true
+      runScheduledFreeze()
     } catch (err) {
       if (!stopped) {
         share.log(`background backfill failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -1686,6 +1694,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         if (forceFullScan) {
           backfillGeneration++
           phase2Running = false
+          fullScanDone = false
           await Promise.allSettled(
             [phase1Promise, phase2Promise].filter((p): p is Promise<unknown> => p !== null)
           )
@@ -1718,7 +1727,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         return latestSnapshot ?? buildSnapshotFromCurrentState()
       }
       refreshHistory(forceFullScan)
-      return await publishSnapshot(false)
+      const snap = await publishSnapshot(false)
+      if (!effectiveHotOnly && backfillGeneration === runGen) fullScanDone = true
+      return snap
     })()
 
     refreshInFlight = run
@@ -1851,9 +1862,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       return allTimeArchive
     }
     if (allTimeFreezeInFlight) return allTimeFreezeInFlight
+    const deepScan = needsDeepScanForFreeze(allTimeArchive, 65, now)
+    // Frozen days are never read again, so wait for the startup backfill. Until then the days
+    // after the old boundary are still counted from the transcripts.
+    if (allTimeArchive && !deepScan && !fullScanDone) return allTimeArchive
     const run = (async (): Promise<AllTimeArchiveV1> => {
       let scanSessions: SessionTranscriptState[]
-      if (needsDeepScanForFreeze(allTimeArchive, 65, now)) {
+      if (deepScan) {
         // One-time deep scan using a temporary scanner that is discarded immediately after freeze
         const deepScanner = new TranscriptScanner({
           homeDir: scanner.getHomeDir(),
@@ -1868,14 +1883,30 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       } else {
         scanSessions = lastScannedSessions.length > 0 ? lastScannedSessions : scanner.getSessions()
       }
-      const nextArchive = freezeArchiveEntries(
-        allTimeArchive,
-        toAllTimeSessionInputs(scanSessions),
-        pricing,
+      const sessions = toAllTimeSessionInputs(scanSessions)
+      const prevArchive = allTimeArchive
+      const check = checkDailyTotals(
+        parseDailyTotals(await orca.storage.get(DAILY_TOTALS_STORAGE_KEY).catch(() => null)),
+        prevArchive,
+        sessions,
+        ALL_AGENTS.filter((a) => !disabledAgents.has(a)),
         now
       )
+      if (!stopped) {
+        await orca.storage
+          .set(DAILY_TOTALS_STORAGE_KEY, check.totals as unknown as import('orca/worker').JsonValue)
+          .catch(() => {})
+      }
+      if (check.shrunk.length > 0) {
+        share.log(
+          `all-time freeze ${check.ready ? 'went ahead' : 'held back'}: fewer tokens than recorded for ${check.shrunk.join(', ')}`
+        )
+      }
+      if (prevArchive && !check.ready) return prevArchive
+      const nextArchive = freezeArchiveEntries(prevArchive, sessions, pricing, now)
       allTimeArchive = nextArchive
       if (!stopped) {
+        if (prevArchive) await backUpArchive(prevArchive, now)
         try {
           await orca.storage.set(
             ALL_TIME_ARCHIVE_STORAGE_KEY,
@@ -1892,6 +1923,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       return await run
     } finally {
       if (allTimeFreezeInFlight === run) allTimeFreezeInFlight = null
+    }
+  }
+
+  /** Keeps the archive as it was before this week's first freeze. */
+  async function backUpArchive(archive: AllTimeArchiveV1, now: number): Promise<void> {
+    const { key, week } = archiveBackupSlot(now)
+    try {
+      const saved = (await orca.storage.get(key)) as { week?: number } | null | undefined
+      if (saved?.week === week) return
+      await orca.storage.set(key, { week, savedAt: now, archive } as unknown as import('orca/worker').JsonValue)
+    } catch (err) {
+      share.log(`all-time backup failed: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -1928,13 +1971,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   // Daily background roll-up, only once the user has opened All-time and an archive exists.
   // Checked hourly because Orca often stays open across days.
-  const runScheduledFreeze = (): void => {
+  function runScheduledFreeze(): void {
     if (stopped || !allTimeArchive || !shouldRunScheduledFreeze(allTimeArchive, Date.now())) return
     void ensureAllTimeArchive(false).catch(() => {
       // Ignore background freeze error; the next check retries
     })
   }
-  allTimeFreezeStartupTimer = setTimeout(runScheduledFreeze, 15_000)
   allTimeFreezeTimer = setInterval(runScheduledFreeze, 60 * 60_000)
 
   if (hadQuotaCache && disabledAgents.size > 0) await persistQuotaCache()
@@ -2309,6 +2351,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       if (stopped) return
       backfillGeneration++
       phase2Running = false
+      fullScanDone = false
       const reenabled = [...wasDisabled].some((a) => !disabledAgents.has(a))
       runtime.liveAgents = runtime.liveAgents.filter((a) => !isLiveAgentDisabled(a))
       historyRows = new Map(
@@ -2383,10 +2426,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (allTimeFreezeTimer) {
       clearInterval(allTimeFreezeTimer)
       allTimeFreezeTimer = null
-    }
-    if (allTimeFreezeStartupTimer) {
-      clearTimeout(allTimeFreezeStartupTimer)
-      allTimeFreezeStartupTimer = null
     }
     if (shareTimer) {
       clearInterval(shareTimer)

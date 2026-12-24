@@ -24,6 +24,13 @@ export const ALL_TIME_ARCHIVE_STORAGE_KEY = 'allTimeArchive.v1'
  * of slack for days when Orca is not running.
  */
 export const FREEZE_AGE_DAYS = 21
+/** Per-day totals seen by complete scans, used to notice a scan that would freeze too little. */
+export const DAILY_TOTALS_STORAGE_KEY = 'allTimeDaily.v1'
+export const DAILY_TOTALS_KEEP_DAYS = 60
+/** Rescans of the same transcripts can differ slightly, so smaller drops are ignored. */
+const DAILY_DROP_TOLERANCE = 0.01
+/** Transcripts can also shrink for good, so a held freeze goes ahead after this many days. */
+export const MAX_FREEZE_HOLD_DAYS = 5
 export const DEEP_SCAN_LOOKBACK_DAYS = 3650
 export const MAX_ARCHIVE_STORAGE_BYTES = 200 * 1024
 
@@ -380,6 +387,88 @@ export function freezeArchiveEntries(
     lastFreezeDateKey: todayKey,
     entries: [...entryMap.values()]
   })
+}
+
+export interface DailyTotalsV1 {
+  version: 1
+  /** Local date (YYYY-MM-DD) -> agent -> tokens. */
+  days: Record<string, Partial<Record<AgentKind, number>>>
+  /** When the freeze was first held back, or null while it is not. */
+  heldSinceMs: number | null
+}
+
+export function parseDailyTotals(raw: unknown): DailyTotalsV1 {
+  const rec = raw as DailyTotalsV1 | null | undefined
+  if (rec?.version !== 1 || !rec.days || typeof rec.days !== 'object') {
+    return { version: 1, days: {}, heldSinceMs: null }
+  }
+  return { version: 1, days: rec.days, heldSinceMs: rec.heldSinceMs ?? null }
+}
+
+/** Totals of every complete local day in `[fromMs, toMs)`. */
+function sumByDay(
+  sessions: readonly AllTimeSessionInput[],
+  fromMs: number,
+  toMs: number
+): DailyTotalsV1['days'] {
+  const days: DailyTotalsV1['days'] = {}
+  for (const s of sessions) {
+    const agent = s.state.agent
+    for (const turn of s.state.turnsByKey.values()) {
+      const ts = turn.timestampMs
+      if (!Number.isFinite(ts) || ts < fromMs || ts >= toMs) continue
+      const day = (days[toLocalDateKey(ts)] ??= {})
+      day[agent] = (day[agent] ?? 0) + turn.total
+    }
+  }
+  return days
+}
+
+/**
+ * Compares a complete scan with the totals recorded earlier. `ready` is false when a day about to
+ * be frozen now has fewer tokens than before, which means the scan missed transcripts.
+ */
+export function checkDailyTotals(
+  prev: DailyTotalsV1,
+  archive: AllTimeArchiveV1 | null,
+  sessions: readonly AllTimeSessionInput[],
+  enabledAgents: readonly AgentKind[],
+  now = Date.now()
+): { ready: boolean; shrunk: string[]; totals: DailyTotalsV1 } {
+  const today = startOfLocalDayMs(now)
+  const keepFrom = today - DAILY_TOTALS_KEEP_DAYS * DAY_MS
+  const scanned = sumByDay(sessions, keepFrom, today)
+
+  const freezeFromKey = toLocalDateKey(archive?.frozenBeforeMs ?? 0)
+  const freezeToKey = toLocalDateKey(computeFreezeBoundaryMs(now))
+  const keepFromKey = toLocalDateKey(keepFrom)
+  const days = { ...scanned }
+  const shrunk: string[] = []
+  for (const [dateKey, recorded] of Object.entries(prev.days)) {
+    if (dateKey < keepFromKey) continue
+    const merged = { ...days[dateKey] }
+    for (const agent of ALL_AGENTS) {
+      const before = recorded[agent]
+      const current = merged[agent] ?? 0
+      if (!before || before <= current) continue
+      const dropped = current < before * (1 - DAILY_DROP_TOLERANCE)
+      if (dropped && dateKey >= freezeFromKey && dateKey < freezeToKey && enabledAgents.includes(agent)) {
+        shrunk.push(`${dateKey} ${agent}`)
+      }
+      merged[agent] = before
+    }
+    days[dateKey] = merged
+  }
+
+  const heldSinceMs = shrunk.length > 0 ? (prev.heldSinceMs ?? now) : null
+  const ready = heldSinceMs === null || now - heldSinceMs >= MAX_FREEZE_HOLD_DAYS * DAY_MS
+  return { ready, shrunk, totals: { version: 1, days, heldSinceMs: ready ? null : heldSinceMs } }
+}
+
+/** Two slots used in alternate weeks, so one copy is always at least a week older than the other. */
+export function archiveBackupSlot(now = Date.now()): { key: string; week: number } {
+  const week = Math.floor(startOfLocalDayMs(now) / (7 * DAY_MS))
+  return { key: `${ALL_TIME_ARCHIVE_STORAGE_KEY}.backup${week % 2}`, week }
 }
 
 function buildRecentRollupEntries(
