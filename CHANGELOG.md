@@ -7,6 +7,7 @@ All notable changes to Token Meter are documented in this file. Versions up to 0
 ### Fixed
 
 - All-time history is frozen only after the startup scan has read every transcript. Opening **All** right after a start or an update could freeze days that were not read yet, and their usage was lost from the archive.
+- Codex sessions of accounts managed by Orca (`codex-accounts/<account>/home`) are counted.
 
 ### Changed
 

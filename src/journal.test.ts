@@ -257,13 +257,14 @@ test('scans custom provider homes and managed agent transcripts without Orca sta
     writeTranscript('custom-claude/projects/project/claude.jsonl', { type: 'user', timestamp })
     writeTranscript('custom-codex/sessions/custom.jsonl', { type: 'session_meta', timestamp, payload: { id: 'custom' } })
     writeTranscript('orca/codex-accounts/account/sessions/managed.jsonl', { type: 'session_meta', timestamp, payload: { id: 'managed' } })
+    writeTranscript('orca/codex-accounts/account/home/sessions/managed-home.jsonl', { type: 'session_meta', timestamp, payload: { id: 'managed-home' } })
     writeTranscript('orca/antigravity-accounts/account/antigravity-cli/brain/agy/.system_generated/logs/transcript.jsonl', { type: 'USER_INPUT', created_at: timestamp })
     fs.writeFileSync(path.join(claudeHome, 'settings.json'), '{"model":"claude-opus"}')
     fs.writeFileSync(path.join(codexHome, 'config.toml'), 'model = "gpt-codex"')
 
     const scanner = new TranscriptScanner({ homeDir: dir, orcaAppDirs: [orcaDir] })
     const sessions = scanner.scan({ forceFullDiscovery: true })
-    assert.deepEqual(sessions.map((session) => session.agent).sort(), ['antigravity', 'claude', 'codex', 'codex'])
+    assert.deepEqual(sessions.map((session) => session.agent).sort(), ['antigravity', 'claude', 'codex', 'codex', 'codex'])
     assert.equal(scanner.getJournalIndex().cliConfiguredModels?.claude, 'claude-opus')
     assert.equal(scanner.getJournalIndex().cliConfiguredModels?.codex, 'gpt-codex')
   } finally {

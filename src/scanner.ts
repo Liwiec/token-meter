@@ -2252,8 +2252,10 @@ export class TranscriptScanner {
       const accsDir = path.join(orcaDir, 'codex-accounts')
       for (const ent of safeReaddir(accsDir)) {
         if (ent.isDirectory()) {
-          rawCodexSessionDirs.push(path.join(accsDir, ent.name, 'sessions'))
-          rawCodexSessionDirs.push(path.join(accsDir, ent.name, 'archived_sessions'))
+          for (const home of [path.join(accsDir, ent.name), path.join(accsDir, ent.name, 'home')]) {
+            rawCodexSessionDirs.push(path.join(home, 'sessions'))
+            rawCodexSessionDirs.push(path.join(home, 'archived_sessions'))
+          }
         }
       }
     }
