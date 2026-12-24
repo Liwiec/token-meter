@@ -84,6 +84,9 @@ export interface UiMessages {
   chartMonthHeader: string
   /** Monday first. */
   chartDayTotal: string
+  chartActiveDays: string
+  chartDailyAverage: string
+  chartPeakDay: string
   heatmapWeekdays: readonly string[]
   heatmapLess: string
   heatmapMore: string
@@ -264,6 +267,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartWeekHeader: '近 7 天分佈趨勢',
     chartMonthHeader: '近 30 天 Token 熱力圖',
     chartDayTotal: '當日合計',
+    chartActiveDays: '活躍天數',
+    chartDailyAverage: '日均',
+    chartPeakDay: '最高一天',
     heatmapWeekdays: ['一', '二', '三', '四', '五', '六', '日'],
     heatmapLess: '少',
     heatmapMore: '多',
@@ -454,6 +460,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartWeekHeader: '近 7 天分布趋势',
     chartMonthHeader: '近 30 天 Token 热力图',
     chartDayTotal: '当日合计',
+    chartActiveDays: '活跃天数',
+    chartDailyAverage: '日均',
+    chartPeakDay: '最高一天',
     heatmapWeekdays: ['一', '二', '三', '四', '五', '六', '日'],
     heatmapLess: '少',
     heatmapMore: '多',
@@ -644,6 +653,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartWeekHeader: 'LAST 7 DAYS',
     chartMonthHeader: 'TOKENS PER DAY, LAST 30 DAYS',
     chartDayTotal: 'Day total',
+    chartActiveDays: 'Active days',
+    chartDailyAverage: 'Daily average',
+    chartPeakDay: 'Peak day',
     heatmapWeekdays: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
     heatmapLess: 'Less',
     heatmapMore: 'More',
@@ -834,6 +846,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartWeekHeader: '過去7日間の推移',
     chartMonthHeader: '過去30日間のトークン量',
     chartDayTotal: '1日合計',
+    chartActiveDays: '利用日数',
+    chartDailyAverage: '1日平均',
+    chartPeakDay: '最多の日',
     heatmapWeekdays: ['月', '火', '水', '木', '金', '土', '日'],
     heatmapLess: '少',
     heatmapMore: '多',
@@ -1024,6 +1039,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartWeekHeader: '최근 7일 추이',
     chartMonthHeader: '최근 30일 토큰 사용량',
     chartDayTotal: '일일 합계',
+    chartActiveDays: '사용 일수',
+    chartDailyAverage: '일평균',
+    chartPeakDay: '최다 사용일',
     heatmapWeekdays: ['월', '화', '수', '목', '금', '토', '일'],
     heatmapLess: '적음',
     heatmapMore: '많음',
@@ -1214,6 +1232,9 @@ const MESSAGES: Record<SupportedLocale, UiMessages> = {
     chartWeekHeader: 'POSLEDNÍCH 7 DNÍ',
     chartMonthHeader: 'TOKENY ZA DEN, 30 DNÍ',
     chartDayTotal: 'Celkem za den',
+    chartActiveDays: 'Aktivní dny',
+    chartDailyAverage: 'Denní průměr',
+    chartPeakDay: 'Nejvyšší den',
     heatmapWeekdays: ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'],
     heatmapLess: 'Méně',
     heatmapMore: 'Více',

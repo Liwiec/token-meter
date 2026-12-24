@@ -21,7 +21,7 @@ import {
   shouldRunScheduledFreeze,
   type AllTimeSessionInput
 } from './all-time-archive'
-import { renderDashboardShellHtml, renderTokenHeatmapHtml, renderTrendChartHtml } from './panel/app'
+import { renderChartFactsHtml, renderDashboardShellHtml, renderTokenHeatmapHtml, renderTrendChartHtml } from './panel/app'
 import { getMessages } from './panel/i18n'
 import { createEmptySessionState, type SessionTranscriptState } from './parsers'
 import { baseModelLabel, PricingEngine } from './pricing'
@@ -421,7 +421,14 @@ describe('Week trend', () => {
     assert.doesNotMatch(html, /NaN|Infinity/)
   })
 
+  it('sums up active days, the daily average and the heaviest day', () => {
+    const html = renderChartFactsHtml(week([[0, 0], [3e6, 1e6], [0, 2e6]]), getMessages('en'))
+    const values = [...html.matchAll(/<b>([^<]+)<\/b><small>([^<]+)|<b>([^<]+)/g)].map((m) => m[3] ?? `${m[1]} ${m[2]}`)
+    assert.deepEqual(values, ['2 / 3', '2.00M', '4.00M 12/2'])
+  })
+
   it('stays valid without any usage', () => {
+    assert.equal(renderChartFactsHtml(week([[0, 0]]), getMessages('en')), '')
     const html = renderTrendChartHtml(week([[0, 0], [0, 0]]), getMessages('en'))
     assert.doesNotMatch(html, /NaN|Infinity|tp-trend-line/)
   })

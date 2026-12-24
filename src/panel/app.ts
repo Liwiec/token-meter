@@ -1129,7 +1129,7 @@ export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages): st
   const plotH = height - top - 2
   const max = Math.max(...buckets.map((b) => b.totalTokens), 1)
   const slotW = width / Math.max(buckets.length, 1)
-  const barW = 10
+  const barW = 9
   const xOf = (i: number): number => (i + 0.5) * slotW
   const yOf = (tokens: number): number => top + plotH * (1 - tokens / max)
   const baseY = yOf(0)
@@ -1145,16 +1145,23 @@ export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages): st
       const x = xOf(buckets.indexOf(b)) - barW / 2
       return `<rect class="tp-trend-total" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW}" height="${(baseY - y).toFixed(1)}" rx="2"/>`
     })
-  const curves = CHART_AGENT_ORDER.filter((ak) => buckets.some((b) => b.byAgent[ak] > 0)).map((ak) => {
+  const areas: string[] = []
+  const lines = CHART_AGENT_ORDER.filter((ak) => buckets.some((b) => b.byAgent[ak] > 0)).map((ak) => {
     const points = buckets.map((b, i) => [xOf(i), yOf(b.byAgent[ak])] as const)
     const path = smoothPath(points)
     const color = AGENT_COLORS[ak]
-    const dots = points.map(([x, y]) => `M${x.toFixed(1)} ${y.toFixed(1)}h0`).join('')
-    return `<path d="${path}L${points[points.length - 1][0].toFixed(1)} ${baseY}L${points[0][0].toFixed(1)} ${baseY}Z" fill="${color}" fill-opacity="0.14"/><path class="tp-trend-line" d="${path}" stroke="${color}"/><path class="tp-trend-dots" d="${dots}" stroke="${color}"/>`
+    const dots = points
+      .filter((_, i) => buckets[i].byAgent[ak] > 0)
+      .map(([x, y]) => `M${x.toFixed(1)} ${y.toFixed(1)}h0`)
+      .join('')
+    areas.push(
+      `<linearGradient id="tp-trend-${ak}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity="0.3"/><stop offset="1" stop-color="${color}" stop-opacity="0.02"/></linearGradient><path d="${path}L${points[points.length - 1][0].toFixed(1)} ${baseY}L${points[0][0].toFixed(1)} ${baseY}Z" fill="url(#tp-trend-${ak})"/>`
+    )
+    return `<path class="tp-trend-line" d="${path}" stroke="${color}"/><path class="tp-trend-ring" d="${dots}"/><path class="tp-trend-dots" d="${dots}" stroke="${color}"/>`
   })
   const hits = buckets.map(
     (b, i) =>
-      `<rect x="${(i * slotW).toFixed(1)}" y="0" width="${slotW.toFixed(1)}" height="${height}" fill="transparent"><title>${bucketTooltip(b, msg)}</title></rect>`
+      `<rect class="tp-trend-hit" x="${(i * slotW).toFixed(1)}" y="0" width="${slotW.toFixed(1)}" height="${height}"><title>${bucketTooltip(b, msg)}</title></rect>`
   )
   const tickLabels = ticks.map(
     (t) => `<span style="top:${yOf(t).toFixed(1)}px">${escapeHtml(formatTokens(t).replace(/\.?0+(?=[KMB])/, ''))}</span>`
@@ -1164,14 +1171,32 @@ export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages): st
     <div class="tp-chart-wrap tp-trend">
       <div class="tp-trend-axis">${tickLabels.join('')}</div>
       <svg class="tp-trend-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
-        ${ticks.map((t) => line(yOf(t), 0.08)).join('')}${line(baseY, 0.2)}
-        ${bars.join('')}${curves.join('')}${hits.join('')}
+        ${ticks.map((t) => line(yOf(t), 0.07)).join('')}${line(baseY, 0.16)}
+        ${areas.join('')}${bars.join('')}${lines.join('')}${hits.join('')}
       </svg>
       <div class="tp-trend-labels">
         ${buckets.map((b) => `<span>${escapeHtml(b.label)}</span>`).join('')}
       </div>
     </div>
   `
+}
+
+/** Active days, daily average and heaviest day of the buckets shown in the chart above it. */
+export function renderChartFactsHtml(buckets: TimeBucket[], msg: UiMessages): string {
+  const total = buckets.reduce((sum, b) => sum + b.totalTokens, 0)
+  if (total === 0) return ''
+  const peak = buckets.reduce((best, b) => (b.totalTokens > best.totalTokens ? b : best))
+  const active = buckets.filter((b) => b.totalTokens > 0).length
+  const facts: [string, string, string][] = [
+    [msg.chartActiveDays, String(active), `/ ${buckets.length}`],
+    [msg.chartDailyAverage, formatTokens(total / buckets.length), ''],
+    [msg.chartPeakDay, formatTokens(peak.totalTokens), peak.label]
+  ]
+  const items = facts.map(
+    ([label, value, note]) =>
+      `<div><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b>${note ? `<small>${escapeHtml(note)}</small>` : ''}</div>`
+  )
+  return `<div class="tp-chart-facts">${items.join('')}</div>`
 }
 
 function renderTrendLegendHtml(buckets: TimeBucket[], msg: UiMessages): string {
@@ -1905,9 +1930,9 @@ function renderPeriodView(
 
   const [legendHtml, chartHtml] =
     periodKey === 'month'
-      ? [renderHeatmapLegendHtml(msg), renderTokenHeatmapHtml(period.buckets, msg)]
+      ? [renderHeatmapLegendHtml(msg), renderTokenHeatmapHtml(period.buckets, msg) + renderChartFactsHtml(period.buckets, msg)]
       : periodKey === 'week'
-        ? [renderTrendLegendHtml(period.buckets, msg), renderTrendChartHtml(period.buckets, msg)]
+        ? [renderTrendLegendHtml(period.buckets, msg), renderTrendChartHtml(period.buckets, msg) + renderChartFactsHtml(period.buckets, msg)]
         : [chartLegendHtml, renderStackedChartSvg(period.buckets, msg)]
   const chartCard = `
     <div class="tp-stats-chart-sec">
