@@ -1487,7 +1487,7 @@ function aggregatePeriod(
       const resolvedTurn = turn.model ? turn : { ...turn, model: resolvedTurnModel }
       perAgentTurns[agent].push(resolvedTurn)
 
-      const modelLabel = baseModelLabel(resolvedTurnModel)
+      const modelLabel = baseModelLabel(agent, resolvedTurnModel)
       const modelKey = `${agent}::${modelLabel.toLowerCase()}`
       let modelBucket = perModelMap.get(modelKey)
       if (!modelBucket) {
@@ -1615,13 +1615,14 @@ function aggregatePeriod(
       const sub = computeTurnSummary(agent, perAgentTurns[agent], pricing, perAgentFallbackModel[agent])
       const sharePercent =
         totalTokens.total > 0 ? +((sub.tokens.total / totalTokens.total) * 100).toFixed(1) : 0
+      const topModel = topModels.get(agent)?.label ?? baseModelLabel(agent, sub.topModel)
       return {
         agent,
-        providerLabel: providerLabelForAgent(agent, sub.topModel),
+        providerLabel: providerLabelForAgent(agent, topModel),
         sharePercent,
         tokens: sub.tokens,
         tps: sub.tps,
-        topModel: topModels.get(agent)?.label ?? sub.topModel,
+        topModel,
         ...(includeProvenance
           ? { provenance: finalizeProvenanceSummary(perAgentProv[agent], sub.tokens.costUsd) }
           : {})

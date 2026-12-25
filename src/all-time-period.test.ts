@@ -26,7 +26,8 @@ import { renderChartFactsHtml, renderDashboardShellHtml, renderTokenHeatmapHtml,
 import { getMessages } from './panel/i18n'
 import { createEmptySessionState, type SessionTranscriptState } from './parsers'
 import { baseModelLabel, PricingEngine } from './pricing'
-import type { TimeBucket } from './protocol'
+import type { AgentKind, AgentSummaryRow, TimeBucket } from './protocol'
+import { computeLocalRollingUsage } from './quotas'
 import { TranscriptScanner } from './scanner'
 import * as workerModule from './worker'
 
@@ -326,53 +327,99 @@ describe('Frozen All-time archive & daily roll-up', () => {
 })
 
 describe('Usage grouped by model, not by reasoning level', () => {
-  it('drops only a trailing reasoning level', () => {
-    assert.equal(baseModelLabel('gemini-4-neon-high'), 'gemini-4-neon')
-    assert.equal(baseModelLabel('gemini-4-argon-medium'), 'gemini-4-argon')
-    for (const id of ['gpt-5.1-codex-max', 'gpt-5-mini', 'claude-opus-5-5', 'gemini-3.5-flash-lite']) {
-      assert.equal(baseModelLabel(id), id)
-    }
-  })
+  const HOUR = 3_600_000
+  const now = new Date(2026, 11, 20, 12, 0, 0).getTime()
+  const pricing = new PricingEngine()
 
-  it('merges levels in the period views and in the frozen archive', () => {
-    const now = new Date(2026, 11, 20, 12, 0, 0).getTime()
-    const pricing = new PricingEngine()
-    const sessions = ['high', 'medium', 'low'].map((level, i) => {
-      const s = createEmptySessionState(`s-${level}`, 'antigravity', `/tmp/${level}.jsonl`)
-      const model = `gemini-4-neon-${level}`
-      s.latestModel = model
-      for (const [k, ts] of [['new', now - 3_600_000], ['old', now - 40 * 86_400_000]] as const) {
-        s.turnsByKey.set(k, {
-          turnKey: k, timestampMs: ts, input: 100 * (i + 1), output: 0, reasoning: 0, cacheRead: 0,
-          cacheWrite: 0, total: 100 * (i + 1), durationSec: null, tps: null, model, explicitCostUsd: null
-        })
-      }
-      s.updatedAtMs = now
-      s.lastMtimeMs = now
-      return s
-    })
-    const snap = buildDashboardSnapshot(
+  const session = (agent: AgentKind, model: string, total: number, times = [now - HOUR]): SessionTranscriptState => {
+    const s = createEmptySessionState(`${agent}-${model}`, agent, `/tmp/${agent}-${model}.jsonl`)
+    s.latestModel = model
+    for (const timestampMs of times) {
+      s.turnsByKey.set(String(timestampMs), {
+        turnKey: String(timestampMs), timestampMs, input: total, output: 0, reasoning: 0, cacheRead: 0,
+        cacheWrite: 0, total, durationSec: null, tps: null, model, explicitCostUsd: null
+      })
+    }
+    s.updatedAtMs = Math.max(...times)
+    s.lastMtimeMs = s.updatedAtMs
+    return s
+  }
+  const snapshot = (sessions: SessionTranscriptState[]) =>
+    buildDashboardSnapshot(
       sessions,
       { byNativeId: new Map(), accountHomes: new Map() },
       pricing,
       { focusedPath: null, focusedName: null, focusedBranch: null, liveAgents: [] },
       now
     )
-    const rows = (list: readonly { modelLabel: string; tokens: { total: number } }[]) =>
-      list.map((r) => [r.modelLabel, r.tokens.total])
-    assert.deepEqual(rows(snap.periods.all.month.byModel ?? []), [['gemini-4-neon', 600]])
-    const agentRow = snap.periods.all.month.byAgent.find((r) => r.agent === 'antigravity')
-    assert.equal(agentRow?.topModel, 'gemini-4-neon')
-    assert.match(snap.sessions[0]?.modelLabel ?? '', /-(high|medium|low)$/, 'Sessions still show the level')
-
-    const inputs = sessions.map((state) => ({
-      ...makeSession('antigravity', state.sessionId, now, 0, 0),
-      state
-    }))
+  const allTime = (sessions: SessionTranscriptState[]) => {
+    const inputs = sessions.map((state) => ({ ...makeSession('claude', state.sessionId, now, 0, 0), state }))
     const archive = freezeArchiveEntries(null, inputs, pricing, now)
-    assert.equal(archive.entries.length, 3, 'The archive keeps the names it was given')
-    const all = buildAllTimeStatsPayload({ archive, recentSessions: inputs, pricing, now }).all
-    assert.deepEqual(rows(all.byModel ?? []), [['gemini-4-neon', 1200]])
+    return { archive, all: buildAllTimeStatsPayload({ archive, recentSessions: inputs, pricing, now }).all }
+  }
+  const rows = (list: readonly { modelLabel: string; tokens: { total: number } }[] = []) =>
+    list.map((r) => [r.modelLabel, r.tokens.total])
+  const agentRow = (period: { byAgent: AgentSummaryRow[] }, agent: AgentKind) =>
+    period.byAgent.find((r) => r.agent === agent)
+
+  it('drops only a trailing reasoning level, and only for Antigravity', () => {
+    for (const level of ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']) {
+      assert.equal(baseModelLabel('antigravity', `gemini-4-neon-${level}`), 'gemini-4-neon')
+    }
+    assert.equal(baseModelLabel('antigravity', 'gemini-3.5-flash-lite'), 'gemini-3.5-flash-lite')
+    assert.equal(baseModelLabel('antigravity', '-high'), '-high', 'A label is never emptied')
+    assert.equal(baseModelLabel('codex', 'gpt-5.1-codex-max'), 'gpt-5.1-codex-max')
+    assert.equal(baseModelLabel('claude', 'mistral-medium'), 'mistral-medium')
+  })
+
+  it('merges levels in the period views and in the frozen archive', () => {
+    const times = [now - HOUR, now - 40 * 24 * HOUR]
+    const sessions = ['high', 'medium', 'low'].map((level, i) =>
+      session('antigravity', `gemini-4-neon-${level}`, 100 * (i + 1), times)
+    )
+    sessions.push(session('claude', 'mistral-medium', 50, times))
+    const snap = snapshot(sessions)
+    assert.deepEqual(rows(snap.periods.all.month.byModel), [['gemini-4-neon', 600], ['mistral-medium', 50]])
+    const antigravity = snap.sessions.find((s) => s.agent === 'antigravity')
+    assert.match(antigravity?.modelLabel ?? '', /-(high|medium|low)$/, 'Sessions still show the level')
+
+    const { archive, all } = allTime(sessions)
+    assert.equal(archive.entries.length, 4, 'The archive keeps the names it was given')
+    assert.deepEqual(rows(all.byModel), [['gemini-4-neon', 1200], ['mistral-medium', 100]])
+  })
+
+  it('takes the provider of an agent from its top model after grouping', () => {
+    const times = [now - HOUR, now - 40 * 24 * HOUR]
+    const sessions = [
+      session('antigravity', 'claude-opus-5-5', 600, times),
+      session('antigravity', 'gemini-4-neon-high', 400, times),
+      session('antigravity', 'gemini-4-neon-medium', 400, times)
+    ]
+    const month = agentRow(snapshot(sessions).periods.all.month, 'antigravity')
+    assert.deepEqual([month?.topModel, month?.providerLabel], ['gemini-4-neon', 'Google'])
+    // All-time has its own name for Gemini models used in Antigravity.
+    const all = agentRow(allTime(sessions).all, 'antigravity')
+    assert.deepEqual([all?.topModel, all?.providerLabel], ['gemini-4-neon', 'Antigravity'])
+  })
+
+  it('drops the level from the fallback model of a period without turns', () => {
+    const { day } = snapshot([session('antigravity', 'gemini-4-neon-high', 100, [now - 72 * HOUR])]).periods.all
+    assert.equal(agentRow(day, 'antigravity')?.tokens.total, 0)
+    assert.equal(agentRow(day, 'antigravity')?.topModel, 'gemini-4-neon')
+  })
+
+  it('merges levels in the 7-day model mix of Quotas', () => {
+    const usage = computeLocalRollingUsage(
+      [
+        session('antigravity', 'gemini-4-neon-high', 100),
+        session('antigravity', 'gemini-4-neon-medium', 200),
+        session('claude', 'mistral-medium', 100)
+      ],
+      pricing,
+      now
+    )
+    assert.deepEqual(usage.antigravity.modelMix7d, [{ model: 'gemini-4-neon', totalTokens: 300, pct: 100 }])
+    assert.deepEqual(usage.claude.modelMix7d, [{ model: 'mistral-medium', totalTokens: 100, pct: 100 }])
   })
 })
 

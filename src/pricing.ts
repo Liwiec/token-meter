@@ -124,8 +124,9 @@ export function normalizeModelId(raw: string | null | undefined): string {
 }
 
 /** Antigravity appends the reasoning level to the model name; usage is grouped without it. */
-export function baseModelLabel(label: string): string {
-  return label.trim().replace(/-(?:minimal|low|medium|high|xhigh)$/i, '')
+export function baseModelLabel(agent: AgentKind, label: string): string {
+  if (agent !== 'antigravity') return label
+  return label.replace(/-(?:minimal|low|medium|high|xhigh|max)$/i, '') || label
 }
 
 export function providerLabelForAgent(agent: AgentKind, model?: string | null): string {

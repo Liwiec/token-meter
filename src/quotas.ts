@@ -785,7 +785,7 @@ export function computeLocalRollingUsage(
         addToWindow(target.window7d, providerFlags.window7d)
         seen7d = true
         if (t.total > 0) {
-          const model = baseModelLabel(t.model || st.latestModel || '') || 'unknown'
+          const model = baseModelLabel(st.agent, (t.model || st.latestModel || '').trim()) || 'unknown'
           providerModels.set(model, (providerModels.get(model) || 0) + t.total)
         }
       }

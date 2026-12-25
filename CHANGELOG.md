@@ -8,6 +8,11 @@ All notable changes to Token Meter are documented in this file. Versions up to 0
 
 - The **Today** view shows its hours like the 7-day view: one smooth area per agent, up to the current hour, over a narrow bar for the total of each hour.
 
+### Fixed
+
+- Only Antigravity models lose their reasoning level when usage is grouped by model (now also `-max`). Names of other agents, such as `mistral-medium`, stay as they are.
+- The main model and the provider shown for an agent always belong together, and **All** picks the main model by its total usage instead of its largest single month and project.
+
 ## [0.8.0] - 2026-12-24
 
 ### Changed

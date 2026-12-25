@@ -739,9 +739,9 @@ function aggregateRollupEntries(
     if (includeProvenance) addProv(g.prov, e)
   }
 
-  const perAgent = new Map<AgentKind, GroupAcc & { topModel: string; topModelTokens: number }>()
+  const perAgent = new Map<AgentKind, GroupAcc>()
   for (const agent of enabledAgents) {
-    perAgent.set(agent, { ...makeGroup(), topModel: '', topModelTokens: -1 })
+    perAgent.set(agent, makeGroup())
   }
   const perModel = new Map<string, GroupAcc & { agent: AgentKind; modelLabel: string; providerLabel: string }>()
   const perProject = new Map<string, GroupAcc & { label: string }>()
@@ -763,15 +763,9 @@ function aggregateRollupEntries(
     if (includeProvenance) addProv(totalProv, e)
 
     const ag = perAgent.get(e.agent)
-    if (ag) {
-      addToGroup(ag, e)
-      if (e.total > ag.topModelTokens) {
-        ag.topModelTokens = e.total
-        ag.topModel = baseModelLabel(e.modelLabel)
-      }
-    }
+    if (ag) addToGroup(ag, e)
 
-    const modelLabel = baseModelLabel(e.modelLabel)
+    const modelLabel = baseModelLabel(e.agent, e.modelLabel)
     const mKey = `${e.agent}::${modelLabel}`
     let mGroup = perModel.get(mKey)
     if (!mGroup) {
@@ -814,6 +808,13 @@ function aggregateRollupEntries(
     applyCostAvailabilityFlags(buckets[i], bucketCostFlags[i].hasPriced, bucketCostFlags[i].hasUnpriced)
   }
 
+  const topModels = new Map<AgentKind, { label: string; tokens: number }>()
+  for (const { agent, modelLabel, tokens } of perModel.values()) {
+    if (tokens.total > (topModels.get(agent)?.tokens ?? -1)) {
+      topModels.set(agent, { label: modelLabel, tokens: tokens.total })
+    }
+  }
+
   const byAgent: AgentSummaryRow[] = enabledAgents
     .map((agent) => {
       const g = perAgent.get(agent)!
@@ -821,13 +822,14 @@ function aggregateRollupEntries(
       applyCostAvailabilityFlags(g.tokens, g.hasPriced, g.hasUnpriced)
       const avgTps = g.durSec > 0 ? +(g.genOut / g.durSec).toFixed(1) : 0
       const sharePercent = totalTokens.total > 0 ? +((g.tokens.total / totalTokens.total) * 100).toFixed(1) : 0
+      const topModel = topModels.get(agent)?.label ?? ''
       return {
         agent,
-        providerLabel: providerLabelForAgent(agent, g.topModel),
+        providerLabel: providerLabelForAgent(agent, topModel),
         sharePercent,
         tokens: g.tokens,
         tps: { liveTps: avgTps, avgTps, peakTps: +g.peakTps.toFixed(1) },
-        topModel: g.topModel || agent,
+        topModel: topModel || agent,
         ...(includeProvenance ? { provenance: finalizeProv(g.prov) } : {})
       }
     })
