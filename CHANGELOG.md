@@ -4,6 +4,8 @@ All notable changes to Token Meter are documented in this file. Versions up to 0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-24
+
 ### Changed
 
 - The **Today** view shows its hours like the 7-day view: one smooth area per agent, up to the current hour, over a narrow bar for the total of each hour.
