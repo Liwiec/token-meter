@@ -4,6 +4,12 @@ All notable changes to Token Meter are documented in this file. Versions up to 0
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-25
+
+### Changed
+
+- The README and listing screenshots of the **Today** view show its current chart, with sample data.
+
 ## [0.8.1] - 2026-12-24
 
 ### Changed
