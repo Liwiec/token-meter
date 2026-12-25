@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "token-pulse",
   "name": "Token Meter",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Real-time token usage, generation TPS, live model cost, and 5h/weekly quota gauges across Claude Code, Codex, Gemini, and Antigravity. Reads local agent transcripts and Orca metadata; sends only public pricing requests.",
   "author": {
     "name": "Liwiec",

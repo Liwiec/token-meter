@@ -125,7 +125,13 @@ test('parses flat and nested worktree ps payloads, normalizes paths, prevents pr
 test('selects the bundled Windows CLI even when the desktop exe has the same name', () => {
   const desktop = String.raw`D:\Orca Preview\Orca.exe`
   const cli = String.raw`D:\Orca Preview\resources\bin\orca.exe`
-  assert.equal(resolveOrcaExecutable('', 'win32', desktop), cli)
+  const installed = (file: string) => file === cli
+  assert.equal(resolveOrcaExecutable('', 'win32', desktop, installed), cli)
+  // Newer Orca builds run plugin workers with a runtime nested under resources.
+  const runtime = String.raw`D:\Orca Preview\resources\runtime\bun-aot\orca-runtime.exe`
+  assert.equal(resolveOrcaExecutable('', 'win32', runtime, installed), cli)
+  // Without any bundled CLI the search ends and names the path next to the executable.
+  assert.equal(resolveOrcaExecutable('', 'win32', desktop, () => false), cli)
   assert.equal(resolveOrcaExecutable(' custom-cli ', 'win32', desktop), 'custom-cli')
   assert.equal(resolveOrcaExecutable('', 'darwin', desktop), 'orca')
 })

@@ -21,14 +21,20 @@ function buildOrcaCliEnv(): Record<string, string | undefined> {
 export function resolveOrcaExecutable(
   override = process.env.ORCA_BIN,
   platform = process.platform,
-  execPath = process.execPath
+  execPath = process.execPath,
+  exists: (path: string) => boolean = fs.existsSync
 ): string {
   if (override?.trim()) {
     return override.trim()
   }
   if (platform === 'win32') {
-    // Orca forks trusted workers with its desktop executable.
-    return win32.join(win32.dirname(execPath), 'resources', 'bin', 'orca.exe')
+    // Orca runs trusted workers with its desktop executable, or with a runtime nested under resources.
+    const cliIn = (dir: string) => win32.join(dir, 'resources', 'bin', 'orca.exe')
+    const execDir = win32.dirname(execPath)
+    for (let dir = execDir; ; dir = win32.dirname(dir)) {
+      if (exists(cliIn(dir))) return cliIn(dir)
+      if (dir === win32.dirname(dir)) return cliIn(execDir)
+    }
   }
   return 'orca'
 }

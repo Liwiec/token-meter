@@ -4,6 +4,12 @@ All notable changes to Token Meter are documented in this file. Versions up to 0
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-25
+
+### Fixed
+
+- On Windows, quotas refresh again after the Orca update that runs plugins with a separate runtime. The plugin looked for the Orca command line next to that runtime, so the quota page showed an `ENOENT` error and old values. Conversation titles, worktree details and usage from paired computers use the same command.
+
 ## [0.8.2] - 2026-12-25
 
 ### Changed
