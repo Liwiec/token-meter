@@ -454,6 +454,20 @@ describe('Week trend', () => {
     assert.deepEqual(labels(24), ['12/4', '12/9', '12/14', '12/19', '12/24'])
   })
 
+  it('ends the curves of today at the current hour and labels every sixth hour', () => {
+    const hours = week(Array.from({ length: 24 }, (_, i): [number, number] => [i < 3 ? 1e6 : 0, 0])).map((b, i) => ({
+      ...b,
+      key: `h-${i}`,
+      label: `${String(i).padStart(2, '0')}:00`
+    }))
+    const html = renderTrendChartHtml(hours, getMessages('en'), 2.5)
+    assert.equal(html.match(/tp-trend-line" d="([^"]+)"/)?.[1].match(/C/g)?.length, 2)
+    assert.equal(html.match(/class="tp-trend-total"/g)?.length, 24)
+    const labels = [...html.matchAll(/translateX\(-?\d+%\)">([^<]+)</g)].map((m) => m[1])
+    assert.deepEqual(labels, ['00:00', '06:00', '12:00', '18:00', '23:00'])
+    assert.doesNotMatch(renderTrendChartHtml(hours, getMessages('en'), 0), /NaN|Infinity/)
+  })
+
   it('sums up active days, the daily average and the heaviest day', () => {
     const html = renderChartFactsHtml(week([[0, 0], [3e6, 1e6], [0, 2e6]]), getMessages('en'))
     const values = [...html.matchAll(/<b>([^<]+)<\/b><small>([^<]+)|<b>([^<]+)/g)].map((m) => m[3] ?? `${m[1]} ${m[2]}`)

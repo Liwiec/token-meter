@@ -1148,8 +1148,11 @@ function agentsByUsage(buckets: TimeBucket[]): AgentKind[] {
   return CHART_AGENT_ORDER.filter((ak) => total(ak) > 0).sort((a, b) => total(b) - total(a))
 }
 
-/** One smooth area per agent over a narrow bar for the total of each day or month, all on the same scale. */
-export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages): string {
+/**
+ * One smooth area per agent over a narrow bar for the total of each hour, day or month, all on the
+ * same scale. The areas end at `nowMs`, so the hours still to come do not read as a drop to zero.
+ */
+export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages, nowMs = Infinity): string {
   const width = 340
   const top = 6
   const baseY = 140
@@ -1172,9 +1175,10 @@ export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages): st
     (ak) =>
       `<linearGradient id="tp-trend-${ak}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${AGENT_COLORS[ak]}" stop-opacity="0.28"/><stop offset="1" stop-color="${AGENT_COLORS[ak]}" stop-opacity="0"/></linearGradient>`
   )
+  const past = buckets.filter((b, i) => i === 0 || b.startMs <= nowMs)
   const curves = agents.map((ak) => {
-    const path = smoothPath(buckets.map((b, i) => [xOf(i), yOf(b.byAgent[ak])] as const))
-    const area = `${path}L${xOf(buckets.length - 1).toFixed(1)} ${baseY}L${xOf(0).toFixed(1)} ${baseY}Z`
+    const path = smoothPath(past.map((b, i) => [xOf(i), yOf(b.byAgent[ak])] as const))
+    const area = `${path}L${xOf(past.length - 1).toFixed(1)} ${baseY}L${xOf(0).toFixed(1)} ${baseY}Z`
     return `<path d="${area}" fill="url(#tp-trend-${ak})"/><path class="tp-trend-line" d="${path}" stroke="${AGENT_COLORS[ak]}"/>`
   })
   const bars = buckets.map((b, i) => {
@@ -1195,7 +1199,8 @@ export function renderTrendChartHtml(buckets: TimeBucket[], msg: UiMessages): st
   })
   const labelEvery = buckets.length > 7 ? Math.ceil(buckets.length / 5) : 1 // the labels would overlap in a narrow sidebar
   const dayLabels = buckets.map((b, i) => {
-    if ((buckets.length - 1 - i) % labelEvery !== 0) return ''
+    const shown = b.key.startsWith('h-') ? i % 6 === 0 || i === buckets.length - 1 : (buckets.length - 1 - i) % labelEvery === 0
+    if (!shown) return ''
     const shift = i === 0 ? 0 : i === buckets.length - 1 ? -100 : -50
     const left = shift === -50 ? (xOf(i) / width) * 100 : -shift
     return `<span style="left:${left.toFixed(1)}%;transform:translateX(${shift}%)">${escapeHtml(b.label)}</span>`
@@ -1961,8 +1966,8 @@ function renderPeriodView(
   const [legendHtml, chartHtml] =
     periodKey === 'month' && period.buckets.some((b) => b.slots)
       ? [renderHeatmapLegendHtml(msg), renderTokenHeatmapHtml(period.buckets, msg)]
-      : periodKey === 'week' || (periodKey === 'all' && period.buckets.length > 1)
-        ? [renderTrendLegendHtml(period.buckets, msg), renderTrendChartHtml(period.buckets, msg)]
+      : periodKey === 'day' || periodKey === 'week' || (periodKey === 'all' && period.buckets.length > 1)
+        ? [renderTrendLegendHtml(period.buckets, msg), renderTrendChartHtml(period.buckets, msg, snap.generatedAt)]
         : [chartLegendHtml, renderStackedChartSvg(period.buckets, msg)]
   const chartCard = `
     <div class="tp-stats-chart-sec">

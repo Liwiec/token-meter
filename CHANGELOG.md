@@ -2,6 +2,12 @@
 
 All notable changes to Token Meter are documented in this file. Versions up to 0.3.0 were released as Token Pulse by Wilson Liu.
 
+## [Unreleased]
+
+### Changed
+
+- The **Today** view shows its hours like the 7-day view: one smooth area per agent, up to the current hour, over a narrow bar for the total of each hour.
+
 ## [0.8.0] - 2026-12-24
 
 ### Changed
